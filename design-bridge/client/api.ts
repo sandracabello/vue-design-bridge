@@ -1,0 +1,133 @@
+import type { GroupId, Tokens } from '../shared/classes'
+import type { TokenRow, Usage } from '../server/tokensFile'
+
+export type { TokenRow, Usage }
+
+/** Gestor de tokens: los tokens del CSS con sus modos, y las primitivas del Tailwind instalado */
+export interface TokenModel {
+  /** CSS donde viven los tokens, relativo a la raíz */
+  file: string
+  /** Siempre empieza por `base` */
+  modes: string[]
+  tokens: TokenRow[]
+  tailwind: { version: string; primitives: { name: string; value: string }[] }
+}
+
+export interface ThemeTokens extends Tokens {
+  colorValues: Record<string, string>
+}
+
+export interface NodeInfo {
+  file: string
+  line: number
+  column: number
+  tag: string
+  staticClasses: string[]
+  hasDynamicClass: boolean
+  inLoop: boolean
+  conditional: boolean
+}
+
+export interface PropDef {
+  name: string
+  kind: 'enum' | 'boolean' | 'string' | 'unknown'
+  options?: string[]
+  default?: string | boolean | null
+  optional: boolean
+}
+
+export interface InstanceInfo {
+  file: string
+  line: number
+  column: number
+  name: string
+  componentFile: string | null
+  props: PropDef[]
+  values: Record<string, string | boolean>
+  dynamic: Record<string, string>
+}
+
+/** Un archivo para el visor de código, con el rango de líneas del elemento seleccionado */
+export interface SourceInfo {
+  file: string
+  code: string
+  line: number
+  endLine: number
+  /** false si el archivo ha cambiado y el elemento ya no está en esa posición */
+  found: boolean
+}
+
+/** Lo que el esquema necesita de una instancia: su nombre y las props tal como están escritas */
+export type InstanceBrief =
+  | { name: string; values: Record<string, string | boolean>; dynamic: Record<string, string>; error?: undefined }
+  | { error: string }
+
+/** Especificación de un componente nuevo (la misma forma que valida el servidor) */
+export interface ComponentSpec {
+  name: string
+  dir: string
+  tag: string
+  slot: boolean
+  classes: string[]
+  props: { name: string; kind: 'enum' | 'boolean' | 'string'; options?: string[]; default?: string | boolean | null }[]
+}
+
+export type WriteResponse =
+  | {
+      ok: true
+      file: string
+      label: string
+      before?: string
+      after?: string
+      /** Línea (1-based) donde ha cambiado el archivo, si se sabe */
+      line?: number
+      /** Solo al crear un componente: archivo creado, dónde se insertó y el código generado */
+      created?: string
+      insertedIn?: string | null
+      code?: string
+    }
+  | {
+      ok: false
+      reason: string
+      needsAgent: boolean
+      /** Al borrar un token: las líneas de los .vue cuyas clases lo usan */
+      usages?: Usage[]
+    }
+
+async function req<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/__dsb${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json()
+  if (!res.ok && method === 'GET') throw new Error(data.reason ?? res.statusText)
+  return data as T
+}
+
+export const api = {
+  tokens: () => req<ThemeTokens>('GET', '/tokens'),
+  node: (loc: string) => req<NodeInfo>('GET', `/node?loc=${encodeURIComponent(loc)}`),
+  instance: (loc: string) => req<InstanceInfo>('GET', `/instance?loc=${encodeURIComponent(loc)}`),
+  setGroup: (loc: string, group: GroupId, value: string | null, dynamicConflicts: string[]) =>
+    req<WriteResponse>('POST', '/group', { loc, group, value, dynamicConflicts }),
+  setClasses: (loc: string, classes: string[]) => req<WriteResponse>('POST', '/classes', { loc, classes }),
+  setProp: (loc: string, name: string, value: string | boolean | null) =>
+    req<WriteResponse>('POST', '/prop', { loc, name, value }),
+  source: (loc: string) => req<SourceInfo>('GET', `/source?loc=${encodeURIComponent(loc)}`),
+  instances: (locs: string[]) => req<{ instances: Record<string, InstanceBrief> }>('POST', '/instances', { locs }),
+  addElement: (loc: string, element: { tag: string; text?: string; classes?: string[] }) =>
+    req<WriteResponse>('POST', '/element', { loc, element }),
+  folders: () => req<{ folders: string[] }>('GET', '/folders'),
+  createComponent: (spec: ComponentSpec, insertAt: string | null) =>
+    req<WriteResponse>('POST', '/create-component', { spec, insertAt }),
+  tokenModel: () => req<TokenModel>('GET', '/token-model'),
+  setToken: (name: string, mode: string, value: string) => req<WriteResponse>('POST', '/token', { name, mode, value }),
+  createToken: (name: string, value: string) => req<WriteResponse>('POST', '/token-create', { name, value }),
+  clearToken: (name: string, mode: string) => req<WriteResponse>('POST', '/token-clear', { name, mode }),
+  deleteToken: (name: string, force = false) => req<WriteResponse>('POST', '/token-delete', { name, force }),
+  mode: (action: 'add' | 'rename' | 'delete', name: string, to?: string) => req<WriteResponse>('POST', '/mode', { action, name, to }),
+  undo: () => req<WriteResponse>('POST', '/undo'),
+  redo: () => req<WriteResponse>('POST', '/redo'),
+  history: () => req<{ undo: number; redo: number }>('GET', '/history'),
+}

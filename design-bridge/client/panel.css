@@ -253,7 +253,7 @@ kbd { padding: 0 4px; border: 1px solid #ddd; border-radius: 3px; background: #f
 .dsb-outline {
   position: fixed;
   top: 12px;
-  left: 12px;
+  left: var(--dsb-left, 12px); /* el workbench lo sube para dejar sitio a su árbol de ficheros */
   bottom: 12px;
   z-index: 2147483647;
   width: 280px;
@@ -325,7 +325,7 @@ button.dsb-ol-chev:hover { background: #e3e3e8; }
 .dsb-code {
   position: fixed;
   bottom: 12px;
-  left: 304px;
+  left: calc(var(--dsb-left, 12px) + 292px);
   right: 324px;
   z-index: 2147483647;
   display: flex;
@@ -339,7 +339,7 @@ button.dsb-ol-chev:hover { background: #e3e3e8; }
   font: 12px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #1d1d24;
 }
-.dsb-code--no-outline { left: 12px; }
+.dsb-code--no-outline { left: var(--dsb-left, 12px); }
 .dsb-code--open { height: 300px; }
 
 .dsb-code-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px 0 4px; }

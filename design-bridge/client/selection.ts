@@ -24,6 +24,8 @@ export const sel = reactive({
   previewMode: 'base',
   /** Sube con cada escritura: el visor de código vuelve a leer el archivo */
   revision: 0,
+  /** Sube cada vez que cambia el documento de la app (p. ej. el iframe del lienzo recarga): quien lo observa se vuelve a enganchar */
+  docRevision: 0,
   change: null as LastChange | null,
   picking: false,
   hover: null as Rect | null,
@@ -36,12 +38,37 @@ export const sel = reactive({
   instanceLoc: null as string | null,
 })
 
-let host: HTMLElement
+/** Dónde se ve el documento de la app dentro de la ventana del panel: posición de su esquina y escala */
+export interface Frame { top: number; left: number; scale: number }
 
-const toRect = (r: DOMRect): Rect => ({ top: r.top, left: r.left, width: r.width, height: r.height })
+/**
+ * Dónde vive la app que se está editando. Por defecto es la propia página del panel; en el
+ * workbench es el documento de un iframe, y `frame` dice dónde se pinta ese iframe.
+ */
+export interface Target {
+  document: Document
+  frame?: () => Frame
+}
+
+const IDENTITY: Frame = { top: 0, left: 0, scale: 1 }
+
+let host: HTMLElement
+let onKeyFn: ((e: KeyboardEvent) => void) | null = null
+let current: Target | null = null
+let detachCurrent: (() => void) | null = null
+
+/** El documento de la app que se está editando */
+export const targetDocument = (): Document => current?.document ?? document
+
+/** Pasa un rectángulo de coordenadas del documento de la app a coordenadas de la ventana del panel */
+export function mapRect(r: Rect, f: Frame): Rect {
+  return { top: f.top + r.top * f.scale, left: f.left + r.left * f.scale, width: r.width * f.scale, height: r.height * f.scale }
+}
+
+const toRect = (r: DOMRect): Rect => mapRect({ top: r.top, left: r.left, width: r.width, height: r.height }, current?.frame?.() ?? IDENTITY)
 const insideHost = (e: Event) => e.composedPath().includes(host)
 
-function target(e: Event): HTMLElement | null {
+function pickable(e: Event): HTMLElement | null {
   let el = e.target as HTMLElement | null
   while (el && !(el.dataset && (el.dataset.dsb || el.dataset.dsbC))) el = el.parentElement
   return el
@@ -73,46 +100,79 @@ export function selectParent() {
   if (el) select(el)
 }
 
+/** El elemento de la selección actual en el documento de la app, buscado por su ubicación en el código */
+function findSelected(): HTMLElement | null {
+  if (!sel.loc && !sel.instanceLoc) return null
+  const q = sel.loc ? `[data-dsb="${CSS.escape(sel.loc)}"]` : `[data-dsb-c="${CSS.escape(sel.instanceLoc!)}"]`
+  return targetDocument().querySelector<HTMLElement>(q)
+}
+
 /** Tras una recarga en caliente el nodo del DOM es otro: lo volvemos a buscar por su ubicación */
 export function reacquire() {
-  if (!sel.loc && !sel.instanceLoc) return
-  const q = sel.loc ? `[data-dsb="${CSS.escape(sel.loc)}"]` : `[data-dsb-c="${CSS.escape(sel.instanceLoc!)}"]`
-  const el = document.querySelector<HTMLElement>(q)
+  const el = findSelected()
   if (el) select(el)
+}
+
+/** Escuchas del ratón sobre el documento de la app. Devuelve la función que las quita. */
+function attach(doc: Document): () => void {
+  const off: (() => void)[] = []
+  const on = (type: string, fn: (e: any) => void) => {
+    doc.addEventListener(type, fn, true)
+    off.push(() => doc.removeEventListener(type, fn, true))
+  }
+
+  on('mousemove', (e: MouseEvent) => {
+    if (!sel.picking || insideHost(e)) return
+    const el = pickable(e)
+    sel.hover = el ? toRect(el.getBoundingClientRect()) : null
+    sel.hoverLabel = el ? label(el) : ''
+  })
+
+  // En modo selección, el clic selecciona en vez de interactuar con la app
+  for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown'] as const) {
+    on(type, (e: Event) => {
+      if (!sel.picking || insideHost(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (type === 'click') {
+        select(pickable(e))
+        sel.picking = false
+        sel.hover = null
+      }
+    })
+  }
+
+  // Con el foco dentro del lienzo, los atajos también tienen que funcionar. La página del
+  // panel ya los escucha por su cuenta: si la app vive en ella, no se duplica.
+  if (doc !== document && onKeyFn) on('keydown', onKeyFn)
+
+  return () => off.forEach((f) => f())
+}
+
+/**
+ * Cambia el documento de la app que se edita (el panel y la app pueden vivir en documentos
+ * distintos). Quita las escuchas del anterior y las pone en el nuevo; la selección se
+ * mantiene si el elemento existe también en el nuevo documento, y si no, se limpia.
+ * `null` vuelve a la propia página del panel.
+ */
+export function setTarget(next: Target | null) {
+  current = next
+  if (host) {
+    detachCurrent?.()
+    detachCurrent = attach(targetDocument())
+  }
+  sel.hover = null
+  sel.hoverLabel = ''
+  if (sel.el && sel.el.ownerDocument !== targetDocument()) select(findSelected())
+  sel.docRevision++
 }
 
 export function initSelection(hostEl: HTMLElement, onKey: (e: KeyboardEvent) => void) {
   host = hostEl
+  onKeyFn = onKey
 
-  document.addEventListener(
-    'mousemove',
-    (e) => {
-      if (!sel.picking || insideHost(e)) return
-      const el = target(e)
-      sel.hover = el ? toRect(el.getBoundingClientRect()) : null
-      sel.hoverLabel = el ? label(el) : ''
-    },
-    true,
-  )
-
-  // En modo selección, el clic selecciona en vez de interactuar con la app
-  for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown'] as const) {
-    document.addEventListener(
-      type,
-      (e) => {
-        if (!sel.picking || insideHost(e)) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (type === 'click') {
-          select(target(e))
-          sel.picking = false
-          sel.hover = null
-        }
-      },
-      true,
-    )
-  }
-
+  detachCurrent?.()
+  detachCurrent = attach(targetDocument())
   document.addEventListener('keydown', onKey, true)
 
   // Mantiene los recuadros pegados al elemento al hacer scroll o redimensionar

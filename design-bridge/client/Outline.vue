@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type InstanceBrief } from './api'
-import { sel, select, hoverElement } from './selection'
+import { sel, select, hoverElement, targetDocument } from './selection'
 import { branchPaths, buildOutline, flattenOutline, instanceLocs, pathTo, propChips, type OutlineNode, type OutlineRow } from './outline'
 
 const props = defineProps<{ host: HTMLElement }>()
@@ -54,7 +54,7 @@ const view = computed(() =>
 // ---------- Reconstrucción ----------
 
 function rebuild() {
-  tree.value = buildOutline(document.body, props.host)
+  tree.value = buildOutline(targetDocument().body, props.host)
   void loadBriefs()
 }
 
@@ -72,18 +72,31 @@ const onHot = () => {
 }
 
 let observer: MutationObserver | undefined
-onMounted(() => {
-  rebuild()
+
+/** Observa el body del documento de la app: el de la propia página o el del iframe del lienzo */
+function observe() {
+  observer?.disconnect()
   // El panel vive en un Shadow DOM: sus propios cambios no llegan a este observador
   observer = new MutationObserver(schedule)
-  observer.observe(document.body, {
+  observer.observe(targetDocument().body, {
     childList: true,
     subtree: true,
     characterData: true,
     attributes: true,
     attributeFilter: ['data-dsb', 'data-dsb-c'],
   })
+}
+
+onMounted(() => {
+  rebuild()
+  observe()
   import.meta.hot?.on('vite:afterUpdate', onHot)
+})
+
+// Si el lienzo carga otro documento, el esquema se reconstruye y se vuelve a observar
+watch(() => sel.docRevision, () => {
+  observe()
+  rebuild()
 })
 onBeforeUnmount(() => {
   observer?.disconnect()

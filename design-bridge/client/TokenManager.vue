@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, type TokenModel, type TokenRow, type Usage, type WriteResponse } from './api'
-import { sel } from './selection'
+import { sel, targetDocument } from './selection'
 import { BASE, NAMESPACES, aliasOf } from '../server/tokensFile'
 import { activeIn, trapTab } from './focusTrap'
 import TokenPicker from './TokenPicker.vue'
@@ -75,10 +75,11 @@ onBeforeUnmount(() => {
 watch(() => sel.revision, load)
 
 // La vista previa se queda puesta al cerrar el gestor, para ver la app en ese modo
+// (se reaplica si el documento de la app cambia: un iframe que recarga pierde el atributo)
 watch(
-  () => sel.previewMode,
-  (m) => {
-    const html = document.documentElement
+  () => [sel.previewMode, sel.docRevision] as const,
+  ([m]) => {
+    const html = targetDocument().documentElement
     if (m === BASE) html.removeAttribute('data-theme')
     else html.setAttribute('data-theme', m)
   },

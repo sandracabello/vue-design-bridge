@@ -1,5 +1,9 @@
 import type { GroupId, Tokens } from '../shared/classes'
 import type { TokenRow, Usage } from '../server/tokensFile'
+import type { WorkbenchFile } from '../server/files'
+import type { DesignState } from '../server/states'
+
+export type StateResponse = { ok: true; states: DesignState[] } | { ok: false; reason: string }
 
 export type { TokenRow, Usage }
 
@@ -94,8 +98,14 @@ export type WriteResponse =
       usages?: Usage[]
     }
 
+/**
+ * Origen del servidor de Vite: el mismo desde el que se cargó este módulo. En una SPA coincide
+ * con el de la página; con un backend que sirve el HTML (Rails, Laravel…) la página es otra y la API no.
+ */
+const ORIGIN = import.meta.url.startsWith('http') ? new URL(import.meta.url).origin : ''
+
 async function req<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/__dsb${path}`, {
+  const res = await fetch(`${ORIGIN}/__dsb${path}`, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
@@ -107,6 +117,10 @@ async function req<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pro
 
 export const api = {
   tokens: () => req<ThemeTokens>('GET', '/tokens'),
+  files: () => req<{ files: WorkbenchFile[] }>('GET', '/files'),
+  states: () => req<{ states: Record<string, DesignState[]> }>('GET', '/states'),
+  saveState: (file: string, state: DesignState) => req<StateResponse>('POST', '/state', { file, state }),
+  deleteState: (file: string, name: string) => req<StateResponse>('POST', '/state-delete', { file, name }),
   node: (loc: string) => req<NodeInfo>('GET', `/node?loc=${encodeURIComponent(loc)}`),
   instance: (loc: string) => req<InstanceInfo>('GET', `/instance?loc=${encodeURIComponent(loc)}`),
   setGroup: (loc: string, group: GroupId, value: string | null, dynamicConflicts: string[]) =>

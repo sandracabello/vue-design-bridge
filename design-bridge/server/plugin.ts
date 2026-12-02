@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { annotate, findNodeAt, parseLocId, resolveComponentImport, TAG_COMPONENT } from './sfc'
@@ -9,6 +10,9 @@ import { parseTokens, setToken, createToken, clearTokenMode, deleteToken, addMod
 import { extractProps } from './props'
 import { setGroup, setProp, setClassList, insertInstance, insertElement, readStaticClasses, readInstanceProps, type ElementSpec, type WriteResult } from './writer'
 import { createComponent, type ComponentSpec } from './creator'
+import { describeFiles, DEFAULT_VIEW_DIRS } from './files'
+import { renderHtml, shellHtml, SHELL_PATH, RENDER_PATH } from './pages'
+import { parseStates, validateState, saveState, deleteState, serializeStates, STATES_FILE, type StatesFile } from './states'
 import type { GroupId } from '../shared/classes'
 
 export interface DesignBridgeOptions {
@@ -18,7 +22,45 @@ export interface DesignBridgeOptions {
   themeFile?: string
   /** Escala de espaciado que ofrece el panel */
   spacing?: string[]
+  /**
+   * Módulo de entrada (relativo a la raíz) donde inyectar el panel, p. ej.
+   * `app/frontend/entrypoints/application.js`. Úsalo cuando el HTML lo sirve un backend
+   * (Rails, Laravel, Node…) y no Vite. Sin `entry`, el panel se inyecta en el HTML que sirve Vite.
+   */
+  entry?: string
+  /**
+   * Raíz del proyecto (relativa a la raíz de Vite, o absoluta) contra la que se resuelven
+   * `include`, `themeFile` y las rutas que se escriben. Por defecto, la raíz de Vite.
+   * Útil cuando Vite vive en una subcarpeta (p. ej. `app/frontend` en Rails: `root: '../..'`).
+   */
+  root?: string
+  /**
+   * Orígenes que pueden usar la API del panel desde otra URL, p. ej. `['http://localhost:3000']`
+   * cuando el HTML lo sirve un backend. Por defecto ninguno: solo el propio servidor de Vite.
+   */
+  cors?: string[]
+  /**
+   * Carpetas cuyo contenido son vistas completas y no componentes sueltos (por defecto
+   * `['views', 'pages']`). Solo afecta a cómo se agrupan los ficheros en el navegador del proyecto.
+   */
+  views?: string[]
+  /**
+   * CSS globales (relativos a `root`) que carga la página de render, para que un componente
+   * suelto se vea con sus estilos. Por defecto, el `themeFile`.
+   */
+  styles?: string[]
+  /**
+   * Módulo (relativo a `root`) con el contexto que necesitan las vistas: router, Pinia, plugins…
+   * Debe exportar por defecto una función `(app) => void`. Por defecto se busca
+   * `design-bridge.setup.ts` (o `.js`) y, si no existe, se renderiza sin contexto.
+   */
+  setup?: string
 }
+
+/** Ruta absoluta del módulo del panel, en el formato que Vite sirve fuera de la raíz (`/@fs/...`) */
+const PANEL_MODULE = '/@fs/' + fileURLToPath(new URL('../client/mount.ts', import.meta.url)).split(path.sep).join('/').replace(/^\//, '')
+/** Carga el panel de forma diferida. mountDesignBridge ignora una segunda llamada, así que es seguro inyectarlo dos veces. */
+const INJECT = `import(${JSON.stringify(PANEL_MODULE)}).then((m) => m.mountDesignBridge())`
 
 /** Un cambio en un archivo. `null` = el archivo no existe (antes de crearlo / después de borrarlo). */
 interface Change { file: string; before: string | null; after: string | null }
@@ -28,7 +70,10 @@ interface HistoryEntry { label: string; changes: Change[] }
 export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
   const include = opts.include ?? ['src/']
   const themeFile = opts.themeFile ?? 'src/style.css'
+  const viewDirs = opts.views ?? DEFAULT_VIEW_DIRS
   let root = process.cwd()
+  /** Raíz de Vite: las URLs que se sirven son relativas a ella, no a `root` */
+  let viteRoot = process.cwd()
   let enabled = false
   const undoStack: HistoryEntry[] = []
   const redoStack: HistoryEntry[] = []
@@ -130,8 +175,64 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     return out
   }
 
+  /** URL con la que Vite sirve un fichero del proyecto: `/src/style.css`, o `/@fs/...` si queda fuera de su raíz */
+  function urlFor(rel: string) {
+    const abs = path.resolve(root, rel)
+    const fromVite = path.relative(viteRoot, abs).split(path.sep).join('/')
+    return fromVite.startsWith('..') || path.isAbsolute(fromVite) ? '/@fs/' + abs.split(path.sep).join('/').replace(/^\//, '') : '/' + fromVite
+  }
+
+  /** El módulo de setup del proyecto, si existe */
+  async function setupUrl() {
+    for (const candidate of opts.setup ? [opts.setup] : ['design-bridge.setup.ts', 'design-bridge.setup.js']) {
+      const found = await fs.stat(path.resolve(root, candidate)).then((s) => s.isFile(), () => false)
+      if (found) return urlFor(candidate)
+    }
+    return null
+  }
+
+  async function readStates(): Promise<StatesFile> {
+    return parseStates(await readOrNull(path.resolve(root, STATES_FILE)))
+  }
+
+  async function writeStates(all: StatesFile) {
+    await put(path.resolve(root, STATES_FILE), serializeStates(all))
+  }
+
+  /** Un estado que no se puede guardar es un error del cliente, no del servidor */
+  function checked<T>(fn: () => T): T {
+    try {
+      return fn()
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+  }
+
   const handlers: Record<string, (body: any, url: URL) => Promise<unknown>> = {
     'GET /tokens': async () => tokens(),
+
+    /** Estados guardados de todos los componentes (previsualización, no código) */
+    'GET /states': async () => ({ states: await readStates() }),
+
+    'POST /state': async (b: { file: string; state: unknown }) => {
+      assertStrings(b, 'file')
+      safePath(b.file) // solo ficheros editables
+      const state = checked(() => validateState(b.state))
+      const next = saveState(await readStates(), b.file, state)
+      await writeStates(next)
+      return { ok: true, states: next[b.file] }
+    },
+
+    'POST /state-delete': async (b: { file: string; name: string }) => {
+      assertStrings(b, 'file', 'name')
+      safePath(b.file)
+      const next = deleteState(await readStates(), b.file, b.name)
+      await writeStates(next)
+      return { ok: true, states: next[b.file] ?? [] }
+    },
+
+    /** Navegador del proyecto: todos los .vue editables, como componente o vista, con sus props */
+    'GET /files': async () => ({ files: describeFiles(await readVueFiles(), viewDirs).map((f) => ({ ...f, url: urlFor(f.file) })) }),
 
     /** Gestor de tokens: los tuyos (con sus modos) y las primitivas del Tailwind instalado */
     'GET /token-model': async () => {
@@ -396,15 +497,27 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     apply: 'serve', // solo en desarrollo: el build de producción no lleva ni un atributo
 
     configResolved(config) {
-      root = config.root
+      viteRoot = config.root
+      root = opts.root ? path.resolve(config.root, opts.root) : config.root
       enabled = config.command === 'serve'
     },
 
+    // Backend que sirve su propio HTML: el panel entra por el módulo de entrada configurado
     transform(code, id) {
+      if (enabled && opts.entry && rel(id.split('?')[0]) === opts.entry.replace(/^\.\//, '')) {
+        return { code: `${code}\n;${INJECT}\n`, map: null }
+      }
       if (!enabled || id.includes('?') || !id.endsWith('.vue')) return
       const r = rel(id)
       if (!editable(r)) return
       return annotate(code, r) ?? undefined
+    },
+
+    // Vite sirve el HTML (SPA): el panel se añade sin tocar main.ts
+    // Las páginas del propio workbench quedan fuera: el shell monta su panel y el lienzo no lleva ninguno
+    transformIndexHtml(_html: string, ctx?: { path?: string }) {
+      if (!enabled || opts.entry || (ctx?.path ?? '').startsWith(SHELL_PATH)) return
+      return [{ tag: 'script', attrs: { type: 'module' }, children: INJECT, injectTo: 'body' as const }]
     },
 
     // @vitejs/plugin-vue relee el archivo en cada cambio: le pasamos la versión anotada
@@ -416,7 +529,40 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     },
 
     configureServer(server: ViteDevServer) {
+      // Workbench: lo sirve Vite (con HMR, anotaciones y Tailwind). Va antes del fallback de SPA.
+      server.middlewares.use(SHELL_PATH, async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const route = new URL(req.url ?? '/', 'http://localhost').pathname.replace(/\/+$/, '')
+        let html: string
+        if (route === '') html = shellHtml()
+        else if (route === RENDER_PATH.slice(SHELL_PATH.length)) {
+          html = renderHtml({ styles: (opts.styles ?? [themeFile]).map(urlFor), setup: await setupUrl() })
+        } else return next()
+        res.setHeader('Content-Type', 'text/html')
+        res.setHeader('Cache-Control', 'no-cache')
+        res.end(await server.transformIndexHtml(SHELL_PATH + route, html))
+      })
+
       server.middlewares.use('/__dsb', async (req: IncomingMessage, res: ServerResponse) => {
+        // Origen distinto al del servidor de Vite: solo se admite si está en la lista `cors`.
+        // Así otra web local no puede escribir en los .vue del proyecto.
+        const origin = req.headers.origin
+        if (origin) {
+          const sameOrigin = (() => { try { return new URL(origin).host === req.headers.host } catch { return false } })()
+          if (!sameOrigin && !(opts.cors ?? []).includes(origin)) {
+            res.statusCode = 403
+            res.setHeader('Content-Type', 'application/json')
+            return res.end(JSON.stringify({ ok: false, reason: `Origen no permitido: ${origin}`, needsAgent: false }))
+          }
+          res.setHeader('Access-Control-Allow-Origin', origin)
+          res.setHeader('Vary', 'Origin')
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        }
+        if (req.method === 'OPTIONS') {
+          res.statusCode = 204
+          return res.end()
+        }
         const url = new URL(req.url ?? '/', 'http://localhost')
         const handler = handlers[`${req.method} ${url.pathname}`]
         res.setHeader('Content-Type', 'application/json')

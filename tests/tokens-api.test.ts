@@ -41,12 +41,13 @@ beforeEach(() => {
   const plugin = designBridge({ include: ['src/'], themeFile: 'src/style.css' }) as any
   plugin.configResolved({ root, command: 'serve' })
   let middleware: (req: any, res: any) => void
-  plugin.configureServer({ middlewares: { use: (_p: string, fn: typeof middleware) => (middleware = fn) } })
+  plugin.configureServer({ middlewares: { use: (p: string, fn: typeof middleware) => { if (p === '/__dsb') middleware = fn } } })
 
   call = (method, url, body) =>
     new Promise((resolve) => {
       const req: any = new EventEmitter()
       req.method = method
+      req.headers = {} // una petición real de Node siempre trae `headers`
       req.url = url.replace(/^\/__dsb/, '')
       const res: any = {
         statusCode: 200,

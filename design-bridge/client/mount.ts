@@ -8,6 +8,8 @@ import css from './panel.css?inline'
  */
 export function mountDesignBridge() {
   if (document.getElementById('dsb-host')) return
+  // Dentro del iframe «en vivo» del workbench el panel no se monta: vive en el workbench
+  if (window.name === 'dsb-live') return
   const host = document.createElement('div')
   host.id = 'dsb-host'
   document.body.appendChild(host)

@@ -1,13 +1,13 @@
 import { babelParse } from '@vue/compiler-sfc'
 import { parseTemplate } from './sfc'
 
-export type PropKind = 'enum' | 'boolean' | 'string' | 'unknown'
+export type PropKind = 'enum' | 'boolean' | 'string' | 'number' | 'unknown'
 
 export interface PropDef {
   name: string
   kind: PropKind
   options?: string[]
-  default?: string | boolean | null
+  default?: string | boolean | number | null
   optional: boolean
 }
 
@@ -58,6 +58,7 @@ export function extractProps(source: string): PropDef[] {
       if (!t) return def
       if (t.type === 'TSBooleanKeyword') def.kind = 'boolean'
       else if (t.type === 'TSStringKeyword') def.kind = 'string'
+      else if (t.type === 'TSNumberKeyword') def.kind = 'number'
       else {
         const literals = stringLiterals(t)
         if (literals) {

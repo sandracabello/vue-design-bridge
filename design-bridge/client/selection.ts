@@ -36,6 +36,8 @@ export const sel = reactive({
   loc: null as string | null,
   /** Si el elemento es la raíz de una instancia: ubicación de `<Componente>` en el padre */
   instanceLoc: null as string | null,
+  /** Sube con cada doble clic sobre un elemento seleccionable: el panel abre el editor de texto */
+  editSignal: 0,
 })
 
 /** Dónde se ve el documento de la app dentro de la ventana del panel: posición de su esquina y escala */
@@ -107,6 +109,25 @@ function findSelected(): HTMLElement | null {
   return targetDocument().querySelector<HTMLElement>(q)
 }
 
+/**
+ * Selecciona el elemento que está en esa ubicación del código: la de un elemento (`data-dsb`) o la de
+ * una instancia de componente (`data-dsb-c`). Si no se está pintando (v-if…), no cambia nada y devuelve false.
+ */
+export function selectLoc(loc: string): boolean {
+  const q = CSS.escape(loc)
+  const el = targetDocument().querySelector<HTMLElement>(`[data-dsb="${q}"], [data-dsb-c="${q}"]`)
+  if (!el) return false
+  select(el)
+  return true
+}
+
+/** La ubicación del elemento anotado más cercano por encima del seleccionado: a dónde ir cuando se borra el elemento */
+export function parentLoc(): string | null {
+  let el = sel.el?.parentElement ?? null
+  while (el && !el.dataset.dsb) el = el.parentElement
+  return el?.dataset.dsb ?? null
+}
+
 /** Tras una recarga en caliente el nodo del DOM es otro: lo volvemos a buscar por su ubicación */
 export function reacquire() {
   const el = findSelected()
@@ -114,6 +135,11 @@ export function reacquire() {
 }
 
 /** Escuchas del ratón sobre el documento de la app. Devuelve la función que las quita. */
+/** Cuándo se seleccionó por última vez con un clic: el siguiente clic de un doble clic cae dentro de esta ventana */
+let lastPickAt = 0
+const DOUBLE_CLICK_WINDOW = 700
+const justPicked = () => Date.now() - lastPickAt < DOUBLE_CLICK_WINDOW
+
 function attach(doc: Document): () => void {
   const off: (() => void)[] = []
   const on = (type: string, fn: (e: any) => void) => {
@@ -128,19 +154,34 @@ function attach(doc: Document): () => void {
     sel.hoverLabel = el ? label(el) : ''
   })
 
-  // En modo selección, el clic selecciona en vez de interactuar con la app
+  // En modo selección, el clic selecciona en vez de interactuar con la app. Justo después de seleccionar, el
+  // siguiente clic se captura también: en un doble clic es el segundo, y no debe pulsar el botón o el enlace de debajo.
   for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown'] as const) {
     on(type, (e: Event) => {
-      if (!sel.picking || insideHost(e)) return
+      if ((!sel.picking && !justPicked()) || insideHost(e)) return
       e.preventDefault()
       e.stopPropagation()
-      if (type === 'click') {
+      if (type === 'click' && sel.picking) {
         select(pickable(e))
+        lastPickAt = Date.now()
         sel.picking = false
         sel.hover = null
       }
     })
   }
+
+  // Doble clic sobre un elemento (en el flujo de diseño): lo selecciona y pide al panel que edite su texto
+  on('dblclick', (e: MouseEvent) => {
+    if (!sel.open || insideHost(e) || !(sel.picking || justPicked())) return
+    const el = pickable(e)
+    if (!el) return
+    e.preventDefault()
+    e.stopPropagation()
+    select(el)
+    sel.picking = false
+    sel.hover = null
+    sel.editSignal++
+  })
 
   // Con el foco dentro del lienzo, los atajos también tienen que funcionar. La página del
   // panel ya los escucha por su cuenta: si la app vive en ella, no se duplica.

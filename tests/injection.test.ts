@@ -65,12 +65,20 @@ describe('inyección del panel sin `entry` (Vite sirve el HTML)', () => {
   it('añade un script al body que carga el panel', () => {
     const { plugin } = setup()
     const tags = plugin.transformIndexHtml()
-    expect(tags).toHaveLength(1)
-    expect(tags[0].tag).toBe('script')
-    expect(tags[0].injectTo).toBe('body')
-    expect(tags[0].children).toContain('mountDesignBridge')
-    expect(tags[0].children).toContain('/@fs/')
-    expect(tags[0].children).toContain('client/mount.ts')
+    expect(tags).toHaveLength(2)
+    const panel = tags.find((t: any) => t.injectTo === 'body')
+    expect(panel.tag).toBe('script')
+    expect(panel.children).toContain('mountDesignBridge')
+    expect(panel.children).toContain('/@fs/')
+    expect(panel.children).toContain('client/mount.ts')
+  })
+
+  it('pone el grabador de respuestas HTTP lo primero del <head>, como módulo con src', () => {
+    const { plugin } = setup()
+    const recorder = plugin.transformIndexHtml().find((t: any) => t.injectTo === 'head-prepend')
+    expect(recorder.attrs.type).toBe('module')
+    expect(recorder.attrs.src).toContain('/@fs/')
+    expect(recorder.attrs.src).toContain('client/recorder.ts')
   })
 
   it('no toca ningún módulo JS', () => {
@@ -92,6 +100,7 @@ describe('inyección del panel con `entry` (un backend sirve el HTML)', () => {
     const r = plugin.transform("import './app'\n", file(ENTRY))
     expect(r.code.startsWith("import './app'\n")).toBe(true)
     expect(r.code).toContain('mountDesignBridge')
+    expect(r.code).toContain('client/recorder.ts')
   })
 
   it('reconoce la entrada aunque se escriba con `./` o llegue con query', () => {

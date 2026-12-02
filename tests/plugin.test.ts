@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -359,7 +360,7 @@ describe('GET /source', () => {
 
   it('devuelve el archivo completo y el rango de líneas del elemento', async () => {
     const r = await source(loc('src/Host.vue', '<main'))
-    expect(r.json).toEqual({ file: 'src/Host.vue', code: HOST, line: 6, endLine: 8, found: true })
+    expect(r.json).toEqual({ file: 'src/Host.vue', code: HOST, hash: createHash('sha1').update(HOST).digest('hex'), line: 6, endLine: 8, found: true })
   })
 
   it('un elemento de una sola línea tiene el mismo principio y final', async () => {

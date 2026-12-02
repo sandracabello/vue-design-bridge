@@ -6,7 +6,7 @@
 
 export interface DesignState {
   name: string
-  props: Record<string, string | boolean>
+  props: Record<string, string | boolean | number>
   slot?: string
 }
 
@@ -55,7 +55,8 @@ export function validateState(x: unknown): DesignState {
   if (entries.length > MAX_PROPS) throw new Error(`Un estado no puede tener más de ${MAX_PROPS} props.`)
   const props: DesignState['props'] = {}
   for (const [k, v] of entries) {
-    if (typeof v !== 'string' && typeof v !== 'boolean') throw new Error(`La prop «${k}» solo puede ser texto o booleano.`)
+    const valid = typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
+    if (!valid) throw new Error(`La prop «${k}» solo puede ser texto, número o booleano.`)
     props[k] = v
   }
   if (s.slot !== undefined && (typeof s.slot !== 'string' || s.slot.length > MAX_SLOT)) throw new Error(`El contenido del slot debe ser texto de hasta ${MAX_SLOT} caracteres.`)

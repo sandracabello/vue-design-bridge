@@ -47,6 +47,7 @@ describe('el proyecto de ejemplo en el workbench', () => {
   it('ProductCard expone sus variantes como props editables', () => {
     const card = described.find((f) => f.name === 'ProductCard')!
     expect(card.props.map((p) => p.name)).toEqual(['name', 'price', 'badge', 'soldOut'])
+    expect(card.props.find((p) => p.name === 'price')).toMatchObject({ kind: 'number', optional: false })
     expect(card.props.find((p) => p.name === 'badge')).toMatchObject({ kind: 'enum', options: ['new', 'sale'], optional: true })
   })
 
@@ -56,6 +57,7 @@ describe('el proyecto de ejemplo en el workbench', () => {
     expect(html.length).toBeGreaterThan(0)
     expect(html).not.toContain('undefined')
     expect(html).not.toContain('[object Object]')
+    expect(html).not.toContain('NaN') // una prop numérica sin valor de ejemplo acababa pintando NaN
   }, 30_000)
 
   it('el HTML renderizado lleva las anotaciones data-dsb que usa el panel', async () => {

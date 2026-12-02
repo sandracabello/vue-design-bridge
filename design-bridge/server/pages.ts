@@ -2,7 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Ruta absoluta de un módulo del cliente, en el formato que Vite sirve fuera de la raíz (`/@fs/...`) */
-const fsUrl = (rel: string) => '/@fs/' + fileURLToPath(new URL(rel, import.meta.url)).split(path.sep).join('/').replace(/^\//, '')
+export const fsUrl = (rel: string) => '/@fs/' + fileURLToPath(new URL(rel, import.meta.url)).split(path.sep).join('/').replace(/^\//, '')
 
 /** Página del workbench: árbol de ficheros, lienzo y panel */
 export const SHELL_PATH = '/__design-bridge'

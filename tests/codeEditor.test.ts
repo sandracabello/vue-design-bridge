@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { EditorState } from '@codemirror/state'
-import { syntaxTree } from '@codemirror/language'
-import { codeExtensions, marksField, markedLines, setMarks, type Marks } from '../design-bridge/client/codeEditor'
+import { ensureSyntaxTree } from '@codemirror/language'
+import { codeExtensions, marksField, markedLines, mapLineAfterEdit, setMarks, type Marks } from '../design-bridge/client/codeEditor'
 
 /** Clases de las decoraciones de línea que hay en cada línea (1-based) */
 function decorated(state: EditorState): Record<number, string> {
@@ -85,7 +85,9 @@ describe('soporte de Vue', () => {
   it('entiende un .vue real del proyecto sin nodos de error', () => {
     const code = fs.readFileSync('src/components/AppButton.vue', 'utf8')
     const state = make(code)
-    const tree = syntaxTree(state)
+    // ensureSyntaxTree espera al análisis completo; syntaxTree devuelve lo que haya dentro de su
+    // presupuesto de tiempo, y con la máquina cargada el árbol llegaba a medias
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000)!
     let errors = 0
     tree.iterate({ enter: (n) => void (n.type.isError && errors++) })
     expect(tree.length).toBe(code.length) // se ha analizado el documento entero
@@ -95,7 +97,73 @@ describe('soporte de Vue', () => {
   it('reconoce el template, el script y las directivas', () => {
     const code = fs.readFileSync('src/components/LoginForm.vue', 'utf8')
     const names = new Set<string>()
-    syntaxTree(make(code)).iterate({ enter: (n) => void names.add(n.name) })
+    const state = make(code)
+    ensureSyntaxTree(state, state.doc.length, 5000)!.iterate({ enter: (n) => void names.add(n.name) })
     expect([...names]).toEqual(expect.arrayContaining(['Element', 'Attribute']))
+  })
+})
+
+describe('mapLineAfterEdit: dónde está una línea después de editar', () => {
+  const before = ['a', 'b', 'c', 'd', 'e'].join('\n')
+
+  it('lo que queda antes del cambio no se mueve', () => {
+    const after = ['a', 'b', 'C', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, after, 1)).toBe(1)
+    expect(mapLineAfterEdit(before, after, 2)).toBe(2)
+  })
+
+  it('lo que queda después de un cambio que no mueve líneas, tampoco', () => {
+    const after = ['a', 'b', 'C', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, after, 4)).toBe(4)
+    expect(mapLineAfterEdit(before, after, 5)).toBe(5)
+  })
+
+  it('insertar líneas desplaza lo que viene después', () => {
+    const after = ['a', 'b', 'nueva 1', 'nueva 2', 'c', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, after, 2)).toBe(2)
+    expect(mapLineAfterEdit(before, after, 3)).toBe(5)
+    expect(mapLineAfterEdit(before, after, 5)).toBe(7)
+  })
+
+  it('borrar líneas lo sube', () => {
+    const after = ['a', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, after, 4)).toBe(2)
+    expect(mapLineAfterEdit(before, after, 5)).toBe(3)
+  })
+
+  it('una línea editada sin cambiar el número de líneas sigue en su sitio (quien llama comprueba que el elemento sigue ahí)', () => {
+    const after = ['a', 'b', 'C', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, after, 3)).toBe(3)
+    const several = ['a', 'X', 'Y', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, several, 2)).toBe(2)
+    expect(mapLineAfterEdit(before, several, 3)).toBe(3)
+  })
+
+  it('una línea tocada por una edición que ganó o perdió líneas no se puede seguir: null', () => {
+    const removed = ['a', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, removed, 2)).toBeNull()
+    expect(mapLineAfterEdit(before, removed, 3)).toBeNull()
+    const grown = ['a', 'b', 'c', 'c2', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, grown, 4)).toBe(5) // lo de después sí se desplaza
+    const replacedByTwo = ['a', 'b', 'X', 'Y', 'd', 'e'].join('\n')
+    expect(mapLineAfterEdit(before, replacedByTwo, 3)).toBeNull()
+  })
+
+  it('sin cambios, todo se queda donde estaba', () => {
+    for (let n = 1; n <= 5; n++) expect(mapLineAfterEdit(before, before, n)).toBe(n)
+  })
+
+  it('añadir al principio o al final', () => {
+    expect(mapLineAfterEdit(before, 'nueva\n' + before, 1)).toBe(2)
+    expect(mapLineAfterEdit(before, 'nueva\n' + before, 5)).toBe(6)
+    expect(mapLineAfterEdit(before, before + '\nnueva', 5)).toBe(5)
+  })
+
+  it('líneas repetidas: no se confunde con una línea igual de otro sitio', () => {
+    const rep = ['<p>', 'x', '</p>', '<p>', 'x', '</p>'].join('\n')
+    const after = ['<p>', 'x', '</p>', '<p>', 'CAMBIADO', 'y', '</p>'].join('\n')
+    expect(mapLineAfterEdit(rep, after, 1)).toBe(1)
+    expect(mapLineAfterEdit(rep, after, 5)).toBeNull() // la edición creció: la línea 5 ya no se puede seguir
+    expect(mapLineAfterEdit(rep, after, 6)).toBe(7)
   })
 })

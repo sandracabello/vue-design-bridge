@@ -1,4 +1,5 @@
 import { createApp, h, reactive } from 'vue'
+import { installReplay, type HttpWindow } from './http'
 
 /**
  * Runtime de la página de render (`/__design-bridge/render`), la que carga el iframe del lienzo.
@@ -7,6 +8,8 @@ import { createApp, h, reactive } from 'vue'
  *
  * - Las props y el contenido del slot llegan del workbench por `postMessage` y se pueden
  *   cambiar en caliente, sin recargar el iframe.
+ * - Las respuestas HTTP grabadas desde la app en vivo se reproducen, así que una vista que llama
+ *   a una API se renderiza sin el backend levantado.
  * - Si el proyecto tiene un módulo de setup (router, Pinia, plugins…), se ejecuta antes de montar.
  */
 
@@ -43,7 +46,18 @@ function readConfig(): { setup: string | null } {
   }
 }
 
+/** Las llamadas con respuesta grabada se contestan desde el JSON; el resto sale a la red como siempre */
+async function replayRecordedCalls() {
+  try {
+    const { fixtures } = await (await fetch('/__dsb/fixtures')).json()
+    if (fixtures && Object.keys(fixtures).length) installReplay(window as unknown as HttpWindow, fixtures)
+  } catch {
+    /* sin grabaciones: la app llama a su backend, si lo hay */
+  }
+}
+
 async function run() {
+  await replayRecordedCalls()
   const url = new URLSearchParams(location.search).get('module')
   if (!url || !url.split('?')[0].endsWith('.vue')) return banner('Falta el parámetro «module» o no apunta a un .vue.')
 

@@ -1,19 +1,28 @@
 import fs from 'node:fs/promises'
+import { statSync } from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { annotate, findNodeAt, parseLocId, resolveComponentImport, TAG_COMPONENT } from './sfc'
+import { annotate, findComponentImport, findNodeAt, parseLocId, validateSfc, TAG_COMPONENT } from './sfc'
+import { applyAlias, type Alias } from './imports'
+import { findThemeFile, scanVueFiles } from './project'
 import { readTokens } from './theme'
 import { readTailwindTheme } from './tailwindTheme'
+import { loadDesign, type DesignResult } from './tailwindClasses'
 import { parseTokens, setToken, createToken, clearTokenMode, deleteToken, addMode, renameMode, deleteMode, findClassUsages, type TokenResult } from './tokensFile'
 import { extractProps } from './props'
-import { setGroup, setProp, setClassList, insertInstance, insertElement, readStaticClasses, readInstanceProps, type ElementSpec, type WriteResult } from './writer'
+import { setGroup, setProp, setClassList, setTag, setText, setAttr, deleteElement, moveElement, moveStep, readText, readAttrs, insertInstance, insertElement, readStaticClasses, readInstanceProps, type ElementSpec, type WriteResult } from './writer'
 import { createComponent, type ComponentSpec } from './creator'
 import { describeFiles, DEFAULT_VIEW_DIRS } from './files'
-import { renderHtml, shellHtml, SHELL_PATH, RENDER_PATH } from './pages'
+import { renderHtml, shellHtml, fsUrl, SHELL_PATH, RENDER_PATH } from './pages'
+import { createProxy, isViteRequest, parseAppUrl } from './proxy'
+import { parseFixtures, mergeFixtures, serializeFixtures, FIXTURES_FILE } from './fixtures'
+import type { Fixtures } from '../shared/http'
 import { parseStates, validateState, saveState, deleteState, serializeStates, STATES_FILE, type StatesFile } from './states'
 import type { GroupId } from '../shared/classes'
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, PLACEMENTS, type Placement } from '../shared/tags'
 
 export interface DesignBridgeOptions {
   /** Carpetas (relativas a la raíz) cuyos .vue se pueden editar */
@@ -55,25 +64,50 @@ export interface DesignBridgeOptions {
    * `design-bridge.setup.ts` (o `.js`) y, si no existe, se renderiza sin contexto.
    */
   setup?: string
+  /**
+   * URL del backend que sirve el HTML de la app (`'http://localhost:3000'`). Vale cualquier
+   * backend: el plugin solo reenvía HTTP. Con ella, el workbench puede abrir la app real con su
+   * sesión y sus datos, y el panel se engancha a cada página. Sin ella, se asume que Vite sirve
+   * el HTML (una SPA).
+   */
+  app?: string
 }
 
 /** Ruta absoluta del módulo del panel, en el formato que Vite sirve fuera de la raíz (`/@fs/...`) */
 const PANEL_MODULE = '/@fs/' + fileURLToPath(new URL('../client/mount.ts', import.meta.url)).split(path.sep).join('/').replace(/^\//, '')
 /** Carga el panel de forma diferida. mountDesignBridge ignora una segunda llamada, así que es seguro inyectarlo dos veces. */
 const INJECT = `import(${JSON.stringify(PANEL_MODULE)}).then((m) => m.mountDesignBridge())`
+/** Grabador de respuestas HTTP: solo actúa dentro del iframe «en vivo» del workbench */
+const RECORDER_MODULE = fsUrl('../client/recorder.ts')
+/** Montaje del panel como `src` (para las páginas que pasan por el proxy) */
+const AUTO_MODULE = fsUrl('../client/auto.ts')
+/** En el módulo de entrada de un backend que sirve su propio HTML: el panel y el grabador */
+const ENTRY_INJECT = `${INJECT}\nimport(${JSON.stringify(RECORDER_MODULE)})`
 
 /** Un cambio en un archivo. `null` = el archivo no existe (antes de crearlo / después de borrarlo). */
-interface Change { file: string; before: string | null; after: string | null }
+interface Change {
+  file: string
+  before: string | null
+  after: string | null
+  /** La carpeta más alta que se creó al escribir el archivo: al deshacer, se quita si queda vacía */
+  createdDir?: string
+}
 /** Un paso del historial: puede tocar varios archivos y se deshace de una vez */
 interface HistoryEntry { label: string; changes: Change[] }
 
 export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
   const include = opts.include ?? ['src/']
-  const themeFile = opts.themeFile ?? 'src/style.css'
+  /** El CSS con el `@theme`: el indicado, o el que se encuentre bajo `include` (se busca al arrancar) */
+  let themeFile = opts.themeFile ?? 'src/style.css'
   const viewDirs = opts.views ?? DEFAULT_VIEW_DIRS
+  const appTarget = opts.app ? parseAppUrl(opts.app) : null
   let root = process.cwd()
   /** Raíz de Vite: las URLs que se sirven son relativas a ella, no a `root` */
   let viteRoot = process.cwd()
+  let publicDir = ''
+  /** Alias de Vite (`@` → src…): hacen falta para encontrar el componente que importa una instancia */
+  let aliases: Alias[] = []
+  let devServer: ViteDevServer | null = null
   let enabled = false
   const undoStack: HistoryEntry[] = []
   const redoStack: HistoryEntry[] = []
@@ -94,6 +128,15 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     return readTokens(await fs.readFile(path.resolve(root, themeFile), 'utf8'), opts.spacing)
   }
 
+  async function readBuffer(abs: string): Promise<Buffer | null> {
+    try {
+      return await fs.readFile(abs)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw e
+    }
+  }
+
   async function readOrNull(abs: string): Promise<string | null> {
     try {
       return await fs.readFile(abs, 'utf8')
@@ -103,19 +146,68 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     }
   }
 
-  /** Escribe el contenido, o borra el archivo si es null */
-  async function put(abs: string, content: string | null) {
+  /**
+   * Quita las carpetas que una escritura creó (desde la del archivo hasta `createdDir`, la más
+   * alta que se creó), pero solo las que se queden vacías. Nunca toca carpetas que ya existían:
+   * si el archivo estaba en una carpeta de antes, `createdDir` no existe y no se borra nada.
+   * `rmdir` solo borra carpetas vacías, así que no puede perder contenido.
+   */
+  async function removeCreatedDirs(abs: string, createdDir: string) {
+    let dir = path.dirname(abs)
+    while (dir === createdDir || dir.startsWith(createdDir + path.sep)) {
+      try {
+        await fs.rmdir(dir)
+      } catch {
+        return // no está vacía (o ya no existe): se acabó
+      }
+      if (dir === createdDir) return
+      dir = path.dirname(dir)
+    }
+  }
+
+  /**
+   * Escribe el contenido, o borra el archivo si es null. Devuelve la carpeta más alta que ha
+   * tenido que crear, si creó alguna (para poder quitarla al deshacer).
+   */
+  async function put(abs: string, content: string | null): Promise<string | undefined> {
     if (content === null) {
       await fs.rm(abs, { force: true })
-    } else {
-      await fs.mkdir(path.dirname(abs), { recursive: true })
-      await fs.writeFile(abs, content)
+      return undefined
     }
+    const created = await fs.mkdir(path.dirname(abs), { recursive: true })
+    await fs.writeFile(abs, content)
+    return created
   }
 
   function record(label: string, changes: Change[]) {
     undoStack.push({ label, changes })
     redoStack.length = 0
+  }
+
+  /** El sistema de diseño de Tailwind con el CSS del proyecto; se vuelve a cargar solo si el CSS del tema cambia */
+  let design: { key: string; result: DesignResult } | null = null
+  async function tailwindDesign() {
+    const css = await readOrNull(path.resolve(root, themeFile))
+    if (css === null) return { key: '', result: { ok: false, reason: `No encuentro el CSS del tema (${themeFile}).` } as DesignResult }
+    const key = sha1(css)
+    if (design?.key !== key) design = { key, result: await loadDesign(root, themeFile, css) }
+    return design
+  }
+
+  /** El .vue y la posición que indica una ubicación `src/X.vue:12:5`, con su contenido */
+  async function target(locId: string) {
+    const loc = parseLocId(locId)
+    if (!loc) throw new HttpError(400, 'loc inválido')
+    const abs = safePath(loc.file)
+    return { abs, loc, source: await fs.readFile(abs, 'utf8') }
+  }
+
+  /** La etiqueta de lo que hay en esa ubicación, para el nombre del cambio en el historial */
+  const tagAt = (source: string, loc: { line: number; column: number }) => findNodeAt(source, loc.line, loc.column)?.node.tag ?? 'elemento'
+
+  /** Añade a la respuesta la ubicación donde ha quedado el elemento, si la operación la conoce */
+  function withAt<T extends object>(key: string, abs: string, r: WriteResult, done: T): T | (T & Record<string, string>) {
+    return r.ok && r.at ? { ...done, [key]: `${rel(abs)}:${r.at.line}:${r.at.column}` } : done
   }
 
   async function commit(abs: string, result: WriteResult, label: string, before: string) {
@@ -136,7 +228,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     const out: string[] = []
     const walk = async (dir: string, depth: number) => {
       out.push(dir)
-      if (depth >= 3) return
+      if (depth >= 6) return
       const entries = await fs.readdir(path.resolve(root, dir), { withFileTypes: true })
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         // Solo nombres que el generador aceptaría después
@@ -162,17 +254,27 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     return commit(abs, r, r.label, css)
   }
 
-  /** Los .vue editables, para avisar de qué clases usan un token antes de borrarlo */
-  async function readVueFiles() {
-    const out: { file: string; source: string }[] = []
-    for (const dir of await listFolders()) {
-      for (const e of await fs.readdir(path.resolve(root, dir), { withFileTypes: true })) {
-        if (e.isFile() && e.name.endsWith('.vue')) {
-          out.push({ file: `${dir}/${e.name}`, source: await fs.readFile(path.resolve(root, dir, e.name), 'utf8') })
-        }
-      }
+  /** Los .vue editables de cualquier carpeta bajo `include`, sea cual sea la arquitectura de ficheros */
+  const readVueFiles = () => scanVueFiles(root, include)
+
+  /**
+   * El fichero del componente que una instancia importa. Sirve con rutas relativas, con los alias
+   * de Vite (`@/features/…`) y, como último recurso, con el propio resolvedor de Vite (que conoce
+   * también los plugins de `paths` de tsconfig). Null si no se puede encontrar: no se adivina.
+   */
+  async function resolveImport(source: string, tag: string, hostAbs: string): Promise<string | null> {
+    const spec = findComponentImport(source, tag)
+    if (spec === null) return null
+    if (spec.startsWith('.')) return path.resolve(path.dirname(hostAbs), spec)
+    const viaAlias = applyAlias(spec, aliases, viteRoot)
+    if (viaAlias) return viaAlias
+    try {
+      const r = await devServer?.pluginContainer.resolveId(spec, hostAbs)
+      const id = r?.id.split('?')[0]
+      return id?.endsWith('.vue') ? id : null
+    } catch {
+      return null
     }
-    return out
   }
 
   /** URL con la que Vite sirve un fichero del proyecto: `/src/style.css`, o `/@fs/...` si queda fuera de su raíz */
@@ -189,6 +291,25 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       if (found) return urlFor(candidate)
     }
     return null
+  }
+
+  /** ¿Es un fichero que Vite sirve (de su raíz o de `public/`)? Lo usa el proxy para saber de quién es una petición */
+  function viteServes(pathname: string): boolean {
+    for (const base of [viteRoot, publicDir]) {
+      if (!base) continue
+      const abs = path.join(base, pathname)
+      if (!abs.startsWith(base + path.sep)) continue
+      try {
+        if (statSync(abs).isFile()) return true
+      } catch {
+        /* no existe */
+      }
+    }
+    return false
+  }
+
+  async function readFixtures(): Promise<Fixtures> {
+    return parseFixtures(await readOrNull(path.resolve(root, FIXTURES_FILE)))
   }
 
   async function readStates(): Promise<StatesFile> {
@@ -210,6 +331,26 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
 
   const handlers: Record<string, (body: any, url: URL) => Promise<unknown>> = {
     'GET /tokens': async () => tokens(),
+
+    /** Cómo está configurado el plugin, para el workbench */
+    'GET /config': async () => ({ app: opts.app ?? null }),
+
+    /** Respuestas HTTP grabadas desde la app en vivo */
+    'GET /fixtures': async () => ({ fixtures: await readFixtures() }),
+
+    'POST /fixtures': async (b: { entries: unknown }) => {
+      const current = await readFixtures()
+      const next = checked(() => mergeFixtures(current, b?.entries))
+      await put(path.resolve(root, FIXTURES_FILE), serializeFixtures(next))
+      return { ok: true, count: Object.keys(next).length }
+    },
+
+    'POST /fixtures-clear': async () => {
+      const file = path.resolve(root, FIXTURES_FILE)
+      await put(file, null)
+      await fs.rmdir(path.dirname(file)).catch(() => {}) // la carpeta es de la herramienta: si queda vacía, se va
+      return { ok: true, count: 0 }
+    },
 
     /** Estados guardados de todos los componentes (previsualización, no código) */
     'GET /states': async () => ({ states: await readStates() }),
@@ -307,6 +448,10 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
         hasDynamicClass: node.props.some((p) => p.type === 7 && p.name === 'bind' && p.arg?.content === 'class'),
         inLoop: has(node, 'for') || ancestors.some((a) => has(a, 'for')),
         conditional: has(node, 'if') || has(node, 'else-if') || has(node, 'else') || has(node, 'show'),
+        /** El texto fijo que se puede editar (`''` si está vacío), o null si lo decide el código */
+        text: readText(node),
+        attrs: readAttrs(node),
+        ...siblingInfo(found),
       }
     },
 
@@ -320,7 +465,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       if (!loc) throw new HttpError(400, 'loc inválido')
       const code = await fs.readFile(safePath(loc.file), 'utf8')
       const found = findNodeAt(code, loc.line, loc.column)
-      return { file: loc.file, code, line: loc.line, endLine: found?.node.loc.end.line ?? loc.line, found: !!found }
+      return { file: loc.file, code, hash: sha1(code), line: loc.line, endLine: found?.node.loc.end.line ?? loc.line, found: !!found }
     },
 
     /** Información de una instancia de componente: props declaradas y valores en el template */
@@ -331,7 +476,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       const source = await fs.readFile(abs, 'utf8')
       const found = findNodeAt(source, loc.line, loc.column)
       if (!found || found.node.tagType !== TAG_COMPONENT) throw new HttpError(404, 'No encuentro la instancia.')
-      const compAbs = resolveComponentImport(source, found.node.tag, abs)
+      const compAbs = await resolveImport(source, found.node.tag, abs)
       const compSource = compAbs ? await fs.readFile(compAbs, 'utf8').catch(() => null) : null
       return {
         file: loc.file,
@@ -340,6 +485,8 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
         name: found.node.tag,
         componentFile: compAbs ? rel(compAbs) : null,
         props: compSource ? extractProps(compSource) : [],
+        text: readText(found.node),
+        ...siblingInfo(found),
         ...readInstanceProps(found.node),
       }
     },
@@ -387,7 +534,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       return commit(abs, setClassList(source, loc.line, loc.column, b.classes), 'clases', source)
     },
 
-    /** Añade un elemento (con texto y clases opcionales) como último hijo del seleccionado */
+    /** Añade un elemento (texto, clases, imagen…) dentro del seleccionado, o antes o después de él */
     'POST /element': async (b: { loc: string; element: ElementSpec }) => {
       assertElement(b?.element)
       const loc = parseLocId(b.loc)
@@ -395,7 +542,181 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       const abs = safePath(loc.file)
       const source = await fs.readFile(abs, 'utf8')
       const r = insertElement(source, loc.line, loc.column, b.element, await tokens())
-      return commit(abs, r, `<${b.element.tag}> insertado`, source)
+      const done = await commit(abs, r, `<${b.element.tag}> insertado`, source)
+      if (!r.ok || !done.ok) return done
+      // Dónde ha quedado el elemento nuevo (su línea, y la columna de su `<`): el panel puede seleccionarlo
+      const line = firstDiffLine(source, r.code)
+      return {
+        ...done,
+        inserted: `${rel(abs)}:${line}:${r.code.split('\n')[line - 1].search(/\S/) + 1}`,
+        anchor: r.anchor ? `${rel(abs)}:${r.anchor.line}:${r.anchor.column}` : undefined,
+      }
+    },
+
+    /**
+     * Inserta la instancia de un componente que ya existe (`<AppBadge />`) dentro del elemento seleccionado
+     * o a su lado, y añade su import. El nombre sale del fichero, que tiene que estar en PascalCase.
+     */
+    'POST /instance-add': async (b: { loc: string; file: string; position?: string }) => {
+      assertStrings(b, 'loc', 'file')
+      const position = b.position ?? 'inside'
+      if (!PLACEMENTS.includes(position as Placement)) throw new HttpError(400, 'position inválida')
+      const compAbs = safePath(b.file)
+      if ((await readOrNull(compAbs)) === null) return { ok: false, reason: `No existe ${b.file}.`, needsAgent: false }
+      const name = path.basename(b.file, '.vue')
+      if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) {
+        return { ok: false, reason: `"${name}" no es un nombre de componente válido (PascalCase, como AppBadge): renombra el fichero o pídeselo al agente.`, needsAgent: true }
+      }
+      const { abs, loc, source } = await target(b.loc)
+      if (abs === compAbs) return { ok: false, reason: 'Un componente no se puede insertar dentro de sí mismo.', needsAgent: false }
+      const r = insertInstance(source, loc.line, loc.column, { name, importPath: importPathFor(abs, compAbs), position: position as Placement })
+      const done = withAt('inserted', abs, r, await commit(abs, r, `<${name}> insertado`, source))
+      return r.ok && r.anchor ? { ...done, anchor: `${rel(abs)}:${r.anchor.line}:${r.anchor.column}` } : done
+    },
+
+    /** El hash de lo que hay ahora en disco, para avisar mientras se edita de que el archivo ha cambiado por otro lado */
+    'GET /file-hash': async (_b, url) => {
+      const file = url.searchParams.get('file') ?? ''
+      const source = await readOrNull(safePath(file))
+      return source === null ? { ok: false, reason: `${file} ya no existe en el disco.` } : { ok: true, hash: sha1(source) }
+    },
+
+    /**
+     * Guarda el código que se ha editado a mano en el visor. `base` es el hash de lo que había en disco
+     * cuando se abrió: si ha cambiado desde entonces (otro editor, o el panel), no se pisa. Tampoco se
+     * guarda un .vue que no se pueda leer: Vite lo mostraría roto y el editor visual no podría anotarlo.
+     * Entra en el historial, así que ⌘Z lo deshace.
+     */
+    'POST /save': async (b: { file: string; code: string; base: string }) => {
+      assertStrings(b, 'file', 'code', 'base')
+      if (b.code.length > MAX_SAVE_CHARS) return { ok: false, reason: `El archivo es demasiado grande (más de ${MAX_SAVE_CHARS / 1000} mil caracteres).`, needsAgent: false }
+      const abs = safePath(b.file)
+      const source = await readOrNull(abs)
+      if (source === null) return { ok: false, reason: `${b.file} ya no existe.`, needsAgent: false }
+      if (sha1(source) !== b.base) {
+        return {
+          ok: false,
+          conflict: true,
+          hash: sha1(source),
+          reason: `${b.file} ha cambiado en el disco desde que lo abriste (otro editor, o el panel). No lo piso: recárgalo, o guarda de todos modos si quieres quedarte con tu versión.`,
+          needsAgent: false,
+        }
+      }
+      if (b.code === source) return { ok: false, reason: 'No hay cambios que guardar.', needsAgent: false }
+      const problem = validateSfc(b.code, b.file)
+      if (problem) return { ok: false, invalid: true, reason: `No se guarda, el archivo no se podría leer: ${problem}`, needsAgent: false }
+
+      const line = firstDiffLine(source, b.code)
+      const result: WriteResult = { ok: true, code: b.code, before: source.split('\n')[line - 1]?.trim() ?? '', after: b.code.split('\n')[line - 1]?.trim() ?? '' }
+      const done = await commit(abs, result, 'código editado', source)
+      return { ...done, hash: sha1(b.code) }
+    },
+
+    /**
+     * Las clases de Tailwind que existen en este proyecto (con su tema), para el autocompletado del
+     * editor de código. Con `?hash=` igual al actual no se vuelve a enviar la lista (son ~140 KB).
+     */
+    'GET /tailwind-classes': async (_b, url) => {
+      const { key, result } = await tailwindDesign()
+      if (!result.ok) return { ok: false, reason: result.reason }
+      if (url.searchParams.get('hash') === key) return { ok: true, hash: key, unchanged: true }
+      return { ok: true, hash: key, ...result.handle.index }
+    },
+
+    /** El CSS que generaría una clase, para enseñarlo junto a la sugerencia */
+    'GET /tailwind-css': async (_b, url) => {
+      const c = url.searchParams.get('c') ?? ''
+      // eslint-disable-next-line no-control-regex
+      if (!c || c.length > 200 || /[\u0000-\u001f]/.test(c)) throw new HttpError(400, 'clase inválida')
+      const { result } = await tailwindDesign()
+      return { css: result.ok ? result.handle.css(c) : null }
+    },
+
+    /** Cambia la etiqueta del elemento (`div` → `section`) sin tocar atributos ni contenido */
+    'POST /tag': async (b: { loc: string; tag: string }) => {
+      assertStrings(b, 'loc', 'tag')
+      const loc = parseLocId(b.loc)
+      if (!loc) throw new HttpError(400, 'loc inválido')
+      const abs = safePath(loc.file)
+      const source = await fs.readFile(abs, 'utf8')
+      return commit(abs, setTag(source, loc.line, loc.column, b.tag), `etiqueta → <${b.tag}>`, source)
+    },
+
+    /** Quita el elemento (o la instancia) y las líneas que ocupa */
+    'POST /delete': async (b: { loc: string }) => {
+      assertStrings(b, 'loc')
+      const { abs, loc, source } = await target(b.loc)
+      return commit(abs, deleteElement(source, loc.line, loc.column), `<${tagAt(source, loc)}> eliminado`, source)
+    },
+
+    /** Mueve un elemento dentro de otro, o antes o después de él, en el mismo archivo */
+    'POST /move': async (b: { loc: string; target: string; position: string }) => {
+      assertStrings(b, 'loc', 'target', 'position')
+      if (!PLACEMENTS.includes(b.position as Placement)) throw new HttpError(400, 'position inválida')
+      const { abs, loc, source } = await target(b.loc)
+      const to = parseLocId(b.target)
+      if (!to) throw new HttpError(400, 'target inválido')
+      if (to.file !== loc.file) {
+        return { ok: false, reason: 'Solo se puede mover dentro del mismo archivo: pasar un elemento a otro .vue cambiaría sus importaciones y su alcance. Pídeselo al agente.', needsAgent: true }
+      }
+      const r = moveElement(source, loc.line, loc.column, to, b.position as Placement)
+      return withAt('moved', abs, r, await commit(abs, r, `<${tagAt(source, loc)}> movido`, source))
+    },
+
+    /** Sube o baja un elemento entre sus hermanos */
+    'POST /step': async (b: { loc: string; dir: string }) => {
+      assertStrings(b, 'loc', 'dir')
+      const { abs, loc, source } = await target(b.loc)
+      const r = moveStep(source, loc.line, loc.column, b.dir as 'up' | 'down')
+      return withAt('moved', abs, r, await commit(abs, r, `<${tagAt(source, loc)}> ${b.dir === 'up' ? 'subido' : 'bajado'}`, source))
+    },
+
+    /** Cambia el texto fijo de un elemento */
+    'POST /text': async (b: { loc: string; text: string }) => {
+      assertStrings(b, 'loc', 'text')
+      const { abs, loc, source } = await target(b.loc)
+      return commit(abs, setText(source, loc.line, loc.column, b.text), 'texto', source)
+    },
+
+    /** Cambia (o quita, con null) un atributo fijo: alt, src, href, title, aria-label, placeholder */
+    'POST /attr': async (b: { loc: string; name: string; value: string | null }) => {
+      assertStrings(b, 'loc', 'name')
+      if (b.value !== null && typeof b.value !== 'string') throw new HttpError(400, 'value inválido')
+      const { abs, loc, source } = await target(b.loc)
+      return commit(abs, setAttr(source, loc.line, loc.column, b.name, b.value), `${b.name}`, source)
+    },
+
+    /**
+     * Copia una imagen a `public/images/` y devuelve la ruta con la que usarla (`/images/foto.png`).
+     * Si ya hay un fichero con ese nombre y el mismo contenido se reutiliza; si el contenido es
+     * otro, se guarda con un sufijo (`foto-2.png`). Nunca pisa nada. No entra en el historial de
+     * deshacer: deshacer quita el `<img>`, pero la imagen se queda en la carpeta.
+     */
+    'POST /asset': async (b: { name: string; data: string }) => {
+      assertStrings(b, 'name', 'data')
+      if (!publicDir) throw new HttpError(400, 'Este proyecto no tiene carpeta public/: no sé dónde guardar la imagen.')
+      const m = /^(.+?)(?:\.([A-Za-z0-9]+))?$/.exec(path.basename(b.name))
+      const ext = (m?.[2] ?? '').toLowerCase()
+      if (!IMAGE_TYPES.includes(ext)) throw new HttpError(400, `Tipo de imagen no admitido ".${ext}". Admitidos: ${IMAGE_TYPES.join(', ')}.`)
+      const stem = m![1].toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'imagen'
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b.data)) throw new HttpError(400, 'La imagen no llegó bien codificada.')
+      const bytes = Buffer.from(b.data, 'base64')
+      if (!bytes.length) throw new HttpError(400, 'La imagen está vacía.')
+      if (bytes.length > MAX_IMAGE_BYTES) throw new HttpError(400, `La imagen pesa ${(bytes.length / 1048576).toFixed(1)} MB; el máximo son ${MAX_IMAGE_BYTES / 1048576} MB.`)
+
+      const dir = path.join(publicDir, 'images')
+      await fs.mkdir(dir, { recursive: true })
+      for (let n = 1; n < 1000; n++) {
+        const name = `${stem}${n === 1 ? '' : `-${n}`}.${ext}`
+        const abs = path.join(dir, name)
+        const existing = await readBuffer(abs)
+        if (existing === null) {
+          await fs.writeFile(abs, bytes, { flag: 'wx' })
+          return { ok: true, src: `/images/${name}`, reused: false }
+        }
+        if (existing.equals(bytes)) return { ok: true, src: `/images/${name}`, reused: true }
+      }
+      throw new HttpError(400, 'Hay demasiadas imágenes con ese nombre.')
     },
 
     'POST /prop': async (b: { loc: string; name: string; value: string | boolean | null }) => {
@@ -405,7 +726,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       const source = await fs.readFile(abs, 'utf8')
       const found = findNodeAt(source, loc.line, loc.column)
       if (!found) throw new HttpError(404, 'No encuentro la instancia.')
-      const compAbs = resolveComponentImport(source, found.node.tag, abs)
+      const compAbs = await resolveImport(source, found.node.tag, abs)
       const props = compAbs ? extractProps(await fs.readFile(compAbs, 'utf8')) : []
       const def = props.find((p) => p.name === b.name) ?? { name: b.name, kind: 'unknown' as const, optional: true }
       return commit(abs, setProp(source, loc.line, loc.column, def, b.value), `${found.node.tag}.${b.name} → ${b.value}`, source)
@@ -446,7 +767,8 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       const done: Change[] = []
       try {
         for (const c of changes) {
-          await put(c.file, c.after)
+          const createdDir = await put(c.file, c.after)
+          if (createdDir) c.createdDir = createdDir
           done.push(c)
         }
       } catch (e) {
@@ -483,7 +805,10 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       }
     }
     const ordered = restore === 'before' ? [...entry.changes].reverse() : entry.changes
-    for (const c of ordered) await put(c.file, c[restore])
+    for (const c of ordered) {
+      await put(c.file, c[restore])
+      if (restore === 'before' && c.createdDir) await removeCreatedDirs(c.file, c.createdDir)
+    }
     to.push(entry)
     // Con un solo archivo se puede decir en qué línea ha cambiado; con varios (crear + insertar), no
     const [only] = entry.changes
@@ -498,14 +823,17 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
 
     configResolved(config) {
       viteRoot = config.root
+      publicDir = config.publicDir || ''
       root = opts.root ? path.resolve(config.root, opts.root) : config.root
+      aliases = (config.resolve?.alias as Alias[] | undefined) ?? []
+      if (!opts.themeFile) themeFile = findThemeFile(root, include) ?? themeFile
       enabled = config.command === 'serve'
     },
 
     // Backend que sirve su propio HTML: el panel entra por el módulo de entrada configurado
     transform(code, id) {
       if (enabled && opts.entry && rel(id.split('?')[0]) === opts.entry.replace(/^\.\//, '')) {
-        return { code: `${code}\n;${INJECT}\n`, map: null }
+        return { code: `${code}\n;${ENTRY_INJECT}\n`, map: null }
       }
       if (!enabled || id.includes('?') || !id.endsWith('.vue')) return
       const r = rel(id)
@@ -517,7 +845,11 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     // Las páginas del propio workbench quedan fuera: el shell monta su panel y el lienzo no lleva ninguno
     transformIndexHtml(_html: string, ctx?: { path?: string }) {
       if (!enabled || opts.entry || (ctx?.path ?? '').startsWith(SHELL_PATH)) return
-      return [{ tag: 'script', attrs: { type: 'module' }, children: INJECT, injectTo: 'body' as const }]
+      return [
+        // Lo primero del <head>, para que el grabador esté puesto antes de que la app haga su primera llamada
+        { tag: 'script', attrs: { type: 'module', src: RECORDER_MODULE }, injectTo: 'head-prepend' as const },
+        { tag: 'script', attrs: { type: 'module' }, children: INJECT, injectTo: 'body' as const },
+      ]
     },
 
     // @vitejs/plugin-vue relee el archivo en cada cambio: le pasamos la versión anotada
@@ -529,6 +861,21 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     },
 
     configureServer(server: ViteDevServer) {
+      devServer = server
+      // Backend que sirve el HTML: va el primero. Lo que es de Vite pasa de largo; el resto, al backend.
+      if (appTarget) {
+        const proxy = createProxy({
+          target: appTarget,
+          isVite: (req) => isViteRequest(req.method, req.url, req.headers.accept, viteServes),
+          inject: {
+            head: `<script type="module" src="${RECORDER_MODULE}"></script>`,
+            body: `<script type="module" src="${AUTO_MODULE}"></script>`,
+          },
+        })
+        server.middlewares.use(proxy.middleware)
+        server.httpServer?.on('upgrade', (req, socket) => void proxy.upgrade(req, socket))
+      }
+
       // Workbench: lo sirve Vite (con HMR, anotaciones y Tailwind). Va antes del fallback de SPA.
       server.middlewares.use(SHELL_PATH, async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') return next()
@@ -579,6 +926,23 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
   }
 }
 
+/** Un hash corto del contenido de un archivo: dice si ha cambiado desde que se leyó */
+const sha1 = (text: string) => createHash('sha1').update(text).digest('hex')
+
+/** Tope de lo que se guarda desde el visor: un .vue de más de esto no es un componente */
+const MAX_SAVE_CHARS = 2_000_000
+
+/**
+ * Dónde está el elemento entre sus hermanos (para habilitar subir y bajar en el panel). El raíz de la
+ * plantilla no tiene padre y no se puede ni mover ni borrar.
+ */
+function siblingInfo(found: { node: unknown; ancestors: { children: any[] }[] }) {
+  const parent = found.ancestors[found.ancestors.length - 1]
+  if (!parent) return { isRoot: true, index: 0, count: 1 }
+  const siblings = parent.children.filter((c: any) => c.type === 1)
+  return { isRoot: false, index: siblings.indexOf(found.node), count: siblings.length }
+}
+
 /** Primera línea (1-based) en la que dos versiones de un archivo difieren */
 function firstDiffLine(a: string, b: string) {
   const A = a.split('\n')
@@ -606,6 +970,9 @@ function assertElement(e: any): asserts e is ElementSpec {
   const valid =
     e && typeof e === 'object' && str(e.tag) &&
     (e.text === undefined || str(e.text)) &&
+    (e.position === undefined || PLACEMENTS.includes(e.position)) &&
+    (e.src === undefined || str(e.src)) &&
+    (e.alt === undefined || str(e.alt)) &&
     (e.classes === undefined || (Array.isArray(e.classes) && e.classes.every(str)))
   if (!valid) throw new HttpError(400, 'Especificación de elemento inválida')
 }
@@ -622,10 +989,22 @@ function assertSpec(s: any): asserts s is ComponentSpec {
   if (!valid) throw new HttpError(400, 'Especificación de componente inválida')
 }
 
+/** Tope del cuerpo de una petición: una imagen de 5 MB en base64 pesa ~6,7 MB */
+const MAX_BODY_BYTES = 64 * 1024 * 1024
+
 function readJson(req: IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
     let data = ''
-    req.on('data', (c) => (data += c))
+    let size = 0
+    req.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, 'La petición es demasiado grande.'))
+        req.destroy()
+        return
+      }
+      data += c
+    })
     req.on('end', () => {
       try {
         resolve(data ? JSON.parse(data) : {})

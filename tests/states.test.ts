@@ -14,6 +14,10 @@ describe('validateState', () => {
     expect(validateState({ ...disabled, name: '  Deshabilitado  ' })).toEqual(disabled)
   })
 
+  it('acepta un número finito', () => {
+    expect(validateState({ name: 'a', props: { price: 9.9 } }).props).toEqual({ price: 9.9 })
+  })
+
   it('el slot es opcional y no se guarda vacío', () => {
     expect(validateState({ name: 'a', props: {}, slot: '' })).toEqual({ name: 'a', props: {} })
   })
@@ -22,7 +26,8 @@ describe('validateState', () => {
     ['sin nombre', { name: '  ', props: {} }, /nombre/],
     ['nombre muy largo', { name: 'x'.repeat(61), props: {} }, /60/],
     ['props que no es un objeto', { name: 'a', props: [] }, /objeto/],
-    ['prop con un número', { name: 'a', props: { n: 3 } }, /«n»/],
+    ['prop con un número que no es finito', { name: 'a', props: { n: NaN } }, /«n»/],
+    ['prop con Infinity', { name: 'a', props: { n: Infinity } }, /«n»/],
     ['prop con un objeto', { name: 'a', props: { o: {} } }, /«o»/],
     ['slot que no es texto', { name: 'a', props: {}, slot: 5 }, /slot/],
     ['slot muy largo', { name: 'a', props: {}, slot: 'x'.repeat(501) }, /500/],

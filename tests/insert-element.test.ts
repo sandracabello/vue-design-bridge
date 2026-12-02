@@ -92,7 +92,7 @@ describe('insertar elemento: lo que rechaza', () => {
   const src = tpl('  <div>\n    <p>Hola</p>\n  </div>\n')
 
   it('etiquetas fuera de la lista', () => {
-    for (const tag of ['script', 'style', 'input', 'img', 'foo', 'iframe']) {
+    for (const tag of ['script', 'style', 'input', 'foo', 'iframe']) {
       expect(refusal(src, '<div', { tag }).reason).toMatch(/no permitida/)
     }
   })

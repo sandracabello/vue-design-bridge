@@ -18,6 +18,10 @@ describe('sampleProps', () => {
     expect(sampleProps([def({ name: 'algoRaro', kind: 'string' })])).toEqual({ algoRaro: 'Texto de ejemplo' })
   })
 
+  it('un número obligatorio recibe uno distinto de 0, para que se note', () => {
+    expect(sampleProps([def({ name: 'price', kind: 'number' })])).toEqual({ price: 10 })
+  })
+
   it('las props opcionales se dejan sin valor: decide el componente', () => {
     const r = sampleProps([
       def({ name: 'intent', kind: 'enum', options: ['a', 'b'], optional: true, default: 'a' }),

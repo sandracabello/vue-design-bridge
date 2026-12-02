@@ -35,7 +35,7 @@ export interface OutlineRow {
 }
 
 const LOC = /^(.*):\d+:\d+$/
-const fileOf = (loc: string | null) => (loc ? (LOC.exec(loc)?.[1] ?? null) : null)
+export const fileOf = (loc: string | null) => (loc ? (LOC.exec(loc)?.[1] ?? null) : null)
 
 function ownText(el: Element): string {
   let text = ''

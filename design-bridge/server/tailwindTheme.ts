@@ -43,7 +43,7 @@ export function parseTailwindTheme(css: string): Primitive[] {
 }
 
 /** Sube por las carpetas desde `root` hasta encontrar `node_modules/tailwindcss/` */
-function findTailwindDir(root: string): string | null {
+export function findTailwindDir(root: string): string | null {
   let dir = path.resolve(root)
   for (;;) {
     const candidate = path.join(dir, 'node_modules', 'tailwindcss')

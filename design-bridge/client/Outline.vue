@@ -2,9 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type InstanceBrief } from './api'
 import { sel, select, hoverElement, targetDocument } from './selection'
-import { branchPaths, buildOutline, flattenOutline, instanceLocs, pathTo, propChips, type OutlineNode, type OutlineRow } from './outline'
+import { branchPaths, buildOutline, fileOf, flattenOutline, instanceLocs, pathTo, propChips, type OutlineNode, type OutlineRow } from './outline'
+import type { Placement } from '../shared/tags'
 
 const props = defineProps<{ host: HTMLElement }>()
+/** El panel hace la escritura: aquí solo se decide qué se arrastra y dónde se suelta */
+const emit = defineEmits<{ move: [loc: string, target: string, position: Placement] }>()
 
 // Los nodos guardan elementos del DOM: shallowRef evita envolverlos en proxies
 const tree = shallowRef<OutlineNode[]>([])
@@ -119,6 +122,71 @@ watch(
   },
 )
 
+// ---------- Arrastrar para mover ----------
+
+/** Lo que se mueve al arrastrar una fila: la instancia (`<Componente>` en el padre) o, si no lo es, el elemento */
+const moveLoc = (n: OutlineNode) => n.instanceLoc ?? n.loc
+
+let drag: OutlineNode | null = null
+const dragging = ref<string | null>(null)
+const drop = reactive<{ path: string | null; position: Placement | null }>({ path: null, position: null })
+
+/** Solo se ofrece soltar donde se puede: en el mismo archivo y no dentro de sí mismo. El servidor comprueba el resto. */
+function canDrop(target: OutlineNode) {
+  if (!drag) return false
+  const from = moveLoc(drag)
+  const to = moveLoc(target)
+  return !!from && !!to && from !== to && fileOf(from) === fileOf(to) && !drag.el.contains(target.el)
+}
+
+/** Tercio de arriba: antes. Tercio de abajo: después. En medio: dentro. */
+function zone(e: DragEvent): Placement {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const y = (e.clientY - r.top) / r.height
+  return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'inside'
+}
+
+function clearDrag() {
+  drag = null
+  dragging.value = null
+  drop.path = null
+  drop.position = null
+}
+
+function onDragStart(e: DragEvent, n: OutlineNode) {
+  const loc = moveLoc(n)
+  if (!loc || !e.dataTransfer) return e.preventDefault()
+  drag = n
+  dragging.value = n.path
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', loc)
+}
+
+function onDragOver(e: DragEvent, n: OutlineNode) {
+  if (!canDrop(n)) {
+    drop.path = null
+    return
+  }
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  drop.path = n.path
+  drop.position = zone(e)
+}
+
+function onDragLeave(e: DragEvent, n: OutlineNode) {
+  if (drop.path === n.path && !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) drop.path = null
+}
+
+function onDrop(e: DragEvent, n: OutlineNode) {
+  e.preventDefault()
+  if (!drag || !canDrop(n)) return clearDrag()
+  const loc = moveLoc(drag)!
+  const target = moveLoc(n)!
+  const position = zone(e)
+  clearDrag()
+  emit('move', loc, target, position)
+}
+
 const pick = (n: OutlineNode) => select(n.el)
 const setOpen = (row: OutlineRow, open: boolean) => overrides.set(row.node.path, open)
 const setAll = (open: boolean) => branchPaths(tree.value).forEach((p) => overrides.set(p, open))
@@ -151,7 +219,14 @@ function onRowKey(e: KeyboardEvent, row: OutlineRow) {
         v-for="r in view"
         :key="r.node.path"
         class="dsb-ol-row"
-        :class="{ 'dsb-ol-row--selected': r.node.el === sel.el }"
+        :class="{
+          'dsb-ol-row--selected': r.node.el === sel.el,
+          'dsb-ol-row--dragging': dragging === r.node.path,
+          'dsb-ol-row--drop-before': drop.path === r.node.path && drop.position === 'before',
+          'dsb-ol-row--drop-inside': drop.path === r.node.path && drop.position === 'inside',
+          'dsb-ol-row--drop-after': drop.path === r.node.path && drop.position === 'after',
+        }"
+        :draggable="!!moveLoc(r.node)"
         role="treeitem"
         tabindex="0"
         :title="r.title"
@@ -160,6 +235,11 @@ function onRowKey(e: KeyboardEvent, row: OutlineRow) {
         :aria-expanded="r.hasChildren ? r.open : undefined"
         @click="pick(r.node)"
         @keydown="onRowKey($event, r)"
+        @dragstart="onDragStart($event, r.node)"
+        @dragover="onDragOver($event, r.node)"
+        @dragleave="onDragLeave($event, r.node)"
+        @drop="onDrop($event, r.node)"
+        @dragend="clearDrag"
         @mouseenter="hoverElement(r.node.el)"
         @mouseleave="hoverElement(null)"
       >

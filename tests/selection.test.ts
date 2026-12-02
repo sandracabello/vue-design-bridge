@@ -25,7 +25,8 @@ function fakeDoc(name: string) {
     count: (type: string) => listeners.get(type)?.size ?? 0,
     /** Hace que `querySelector` devuelva este elemento para la ubicación dada */
     expose: (loc: string, el: any) => (found[loc] = el),
-    querySelector: (q: string) => found[q.match(/"(.*)"/)?.[1] ?? ''] ?? null,
+    // Admite varios selectores `[data-dsb="x"], [data-dsb-c="x"]`: devuelve el primero que encuentra
+    querySelector: (q: string) => [...q.matchAll(/"([^"]*)"/g)].map((m) => found[m[1]]).find(Boolean) ?? null,
   }
   return doc
 }
@@ -263,5 +264,140 @@ describe('reacquire', () => {
     frameDoc.expose('src/A.vue:3:1', el)
     mod.reacquire()
     expect(toRaw(mod.sel.el)).toBe(el)
+  })
+})
+
+describe('doble clic: editar el texto', () => {
+  const NOW = new Date('2026-01-01T10:00:00Z')
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    mod.initSelection(HOST, onKey)
+    mod.sel.open = true
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const pick = (el: any) => {
+    mod.sel.picking = true
+    page.fire('click', event(el))
+  }
+
+  it('el segundo clic de un doble clic no llega a la app: se captura como el primero', () => {
+    const el = fakeEl(page, 'src/A.vue:1:1')
+    pick(el)
+    expect(mod.sel.picking).toBe(false)
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
+      const e = event(el)
+      page.fire(type, e)
+      expect(e.preventDefault, type).toHaveBeenCalled()
+      expect(e.stopPropagation, type).toHaveBeenCalled()
+    }
+    expect(mod.sel.loc).toBe('src/A.vue:1:1') // el segundo clic no cambia la selección
+  })
+
+  it('el doble clic selecciona el elemento y pide al panel que edite su texto', () => {
+    const el = fakeEl(page, 'src/A.vue:1:1')
+    pick(el)
+    const dbl = event(el)
+    page.fire('dblclick', dbl)
+    expect(mod.sel.editSignal).toBe(1)
+    expect(mod.sel.loc).toBe('src/A.vue:1:1')
+    expect(dbl.preventDefault).toHaveBeenCalled()
+    expect(mod.sel.picking).toBe(false)
+  })
+
+  it('con el modo selección activo, un doble clic directo también funciona', () => {
+    mod.sel.picking = true
+    page.fire('dblclick', event(fakeEl(page, 'src/B.vue:2:2')))
+    expect(mod.sel.editSignal).toBe(1)
+    expect(mod.sel.loc).toBe('src/B.vue:2:2')
+  })
+
+  it('pasada la ventana, la app vuelve a recibir los clics y el doble clic no edita', () => {
+    const el = fakeEl(page, 'src/A.vue:1:1')
+    pick(el)
+    vi.advanceTimersByTime(800)
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
+      const e = event(el)
+      page.fire(type, e)
+      expect(e.preventDefault, type).not.toHaveBeenCalled()
+    }
+    const dbl = event(el)
+    page.fire('dblclick', dbl)
+    expect(mod.sel.editSignal).toBe(0)
+    expect(dbl.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('sin haber seleccionado nada, un doble clic en la app es de la app', () => {
+    const dbl = event(fakeEl(page, 'src/A.vue:1:1'))
+    page.fire('dblclick', dbl)
+    expect(mod.sel.editSignal).toBe(0)
+    expect(dbl.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('con el panel cerrado no hace nada', () => {
+    mod.sel.open = false
+    mod.sel.picking = true
+    page.fire('dblclick', event(fakeEl(page, 'src/A.vue:1:1')))
+    expect(mod.sel.editSignal).toBe(0)
+  })
+
+  it('dentro del propio panel no hace nada', () => {
+    mod.sel.picking = true
+    page.fire('dblclick', event(fakeEl(page, 'src/A.vue:1:1'), true))
+    expect(mod.sel.editSignal).toBe(0)
+  })
+
+  it('sobre algo que no está anotado no hace nada', () => {
+    mod.sel.picking = true
+    const bare = { dataset: {}, parentElement: null, tagName: 'DIV' } as any
+    page.fire('dblclick', event(bare))
+    expect(mod.sel.editSignal).toBe(0)
+  })
+
+  it('en el iframe del lienzo funciona igual', () => {
+    mod.setTarget({ document: frameDoc })
+    mod.sel.picking = true
+    frameDoc.fire('dblclick', event(fakeEl(frameDoc, 'src/A.vue:1:1')))
+    expect(mod.sel.editSignal).toBe(1)
+  })
+})
+
+describe('selectLoc y parentLoc', () => {
+  beforeEach(() => mod.initSelection(HOST, onKey))
+
+  it('selectLoc encuentra un elemento por su ubicación', () => {
+    const el = fakeEl(page, 'src/A.vue:3:1')
+    page.expose('src/A.vue:3:1', el)
+    expect(mod.selectLoc('src/A.vue:3:1')).toBe(true)
+    expect(toRaw(mod.sel.el)).toBe(el)
+    expect(mod.sel.loc).toBe('src/A.vue:3:1')
+  })
+
+  it('selectLoc encuentra también la ubicación de una instancia (data-dsb-c)', () => {
+    const el = { ...fakeEl(page, 'src/Comp.vue:1:3'), dataset: { dsb: 'src/Comp.vue:1:3', dsbC: 'src/A.vue:9:5' } }
+    page.expose('src/A.vue:9:5', el)
+    expect(mod.selectLoc('src/A.vue:9:5')).toBe(true)
+    expect(mod.sel.instanceLoc).toBe('src/A.vue:9:5')
+  })
+
+  it('si no se está pintando, no cambia la selección y devuelve false', () => {
+    mod.sel.loc = 'src/A.vue:1:1'
+    expect(mod.selectLoc('src/A.vue:99:1')).toBe(false)
+    expect(mod.sel.loc).toBe('src/A.vue:1:1')
+  })
+
+  it('parentLoc: el elemento anotado más cercano por encima, saltándose lo que no lo está', () => {
+    const grand = fakeEl(page, 'src/A.vue:1:1')
+    const bare = { dataset: {}, parentElement: grand, tagName: 'DIV' } as any
+    const child = fakeEl(page, 'src/A.vue:3:1', undefined, bare)
+    mod.select(child)
+    expect(mod.parentLoc()).toBe('src/A.vue:1:1')
+  })
+
+  it('parentLoc: sin padre anotado, null', () => {
+    mod.select(fakeEl(page, 'src/A.vue:1:1'))
+    expect(mod.parentLoc()).toBeNull()
   })
 })

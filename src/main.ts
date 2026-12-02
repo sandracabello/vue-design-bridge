@@ -1,10 +1,7 @@
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
 import App from './App.vue'
+import { createAppRouter } from './router'
 import './style.css'
 
-createApp(App).mount('#app')
-
-// El panel solo existe en desarrollo: en producción no se incluye nada.
-if (import.meta.env.DEV) {
-  import('../design-bridge/client/mount').then((m) => m.mountDesignBridge())
-}
+createApp(App).use(createPinia()).use(createAppRouter()).mount('#app')

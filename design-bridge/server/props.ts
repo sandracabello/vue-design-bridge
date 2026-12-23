@@ -1,4 +1,4 @@
-import { babelParse } from '@vue/compiler-sfc'
+import { babelParse } from 'vue/compiler-sfc'
 import { parseTemplate } from './sfc'
 
 export type PropKind = 'enum' | 'boolean' | 'string' | 'number' | 'unknown'

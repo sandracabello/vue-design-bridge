@@ -1,4 +1,4 @@
-import { parse } from '@vue/compiler-sfc'
+import { parse } from 'vue/compiler-sfc'
 import MagicString from 'magic-string'
 
 // Tipos mínimos del AST del template de Vue (evita depender de @vue/compiler-core)

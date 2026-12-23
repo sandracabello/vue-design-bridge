@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import path from 'node:path'
-import type { Plugin, ViteDevServer } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { searchForWorkspaceRoot, type Plugin, type ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { annotate } from './sfc'
 import { findThemeFile, scanVueFiles } from './project'
@@ -62,6 +63,12 @@ export interface DesignBridgeOptions {
 const RECORDER_MODULE = fsUrl('../client/recorder.ts')
 /** En el módulo de entrada de un backend que sirve su propio HTML: el grabador */
 const ENTRY_INJECT = `import(${JSON.stringify(RECORDER_MODULE)})`
+/** Raíz de este paquete: desde `design-bridge/server` o desde `design-bridge/dist`, dos niveles arriba */
+const PACKAGE_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+/** Plantilla del skill para el agente, que el workbench ofrece para descargar */
+const SKILL_FILE = fileURLToPath(new URL('../skill/SKILL.md', import.meta.url))
+/** Dónde escribe la plantilla la dirección del servidor de desarrollo */
+export const SKILL_DEV_URL = '{{DEV_URL}}'
 
 export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
   const include = opts.include ?? ['src/']
@@ -211,6 +218,20 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     enforce: 'pre',
     apply: 'serve', // solo en desarrollo: el build de producción no lleva ni un atributo
 
+    /**
+     * El cliente del workbench se sirve desde este paquete con rutas `/@fs/…`. Si el paquete está
+     * enlazado (`npm link`, o instalado desde una carpeta) vive fuera del proyecto y Vite lo negaría:
+     * se permite su carpeta, sin perder la detección de la raíz que Vite hace por defecto. Y `vue` se
+     * resuelve siempre desde el proyecto, para que no haya dos copias (rompería Pinia y el router).
+     */
+    config(config) {
+      const base = path.resolve(config.root ?? process.cwd())
+      return {
+        resolve: { dedupe: ['vue'] },
+        server: { fs: { allow: [...(config.server?.fs?.allow ?? [searchForWorkspaceRoot(base)]), PACKAGE_ROOT] } },
+      }
+    },
+
     configResolved(config) {
       viteRoot = config.root
       publicDir = config.publicDir || ''
@@ -293,6 +314,22 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
           return res.end()
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
+
+        // El skill para el agente: un fichero para descargar, no JSON. Lleva escrita la dirección de este servidor.
+        if (req.method === 'GET' && url.pathname === '/skill') {
+          try {
+            const template = await fs.readFile(SKILL_FILE, 'utf8')
+            res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+            res.setHeader('Content-Disposition', 'attachment; filename="SKILL.md"')
+            res.setHeader('Cache-Control', 'no-cache')
+            return res.end(template.split(SKILL_DEV_URL).join(`http://${req.headers.host ?? 'localhost:5173'}`))
+          } catch {
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json')
+            return res.end(JSON.stringify({ ok: false, reason: 'No se ha podido leer la plantilla del skill.' }))
+          }
+        }
+
         const handler = handlers[`${req.method} ${url.pathname}`]
         res.setHeader('Content-Type', 'application/json')
         try {

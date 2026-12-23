@@ -4,11 +4,82 @@ Un catálogo de los componentes y las vistas de tu proyecto Vue, **sin escribir 
 
 Sirve para ver de un vistazo todas las pantallas y estados reales del proyecto, y para comprobar qué hay en el código que no está en el diseño. Es de solo lectura: **no escribe en tus `.vue`**.
 
+Para ver la demo de este repositorio:
+
 ```bash
 npm install
 npm run dev      # y abre http://localhost:5173/__design-bridge
 npm test         # lógica, API y render de punta a punta del proyecto de ejemplo
 ```
+
+Para usarlo en **tu** proyecto, ver [Instalarlo](#instalarlo-en-tu-proyecto).
+
+## Instalarlo en tu proyecto
+
+**Requisitos del proyecto:** Vue 3.5 o superior, Vite 6 o 7, `@vitejs/plugin-vue` y Tailwind 4. Node 20 o superior.
+
+Hay tres formas de instalarlo. Elige la que te encaje; el resultado es el mismo.
+
+### 1. Desde GitHub
+
+```bash
+npm install -D github:sandracabello/vue-design-bridge
+```
+
+No hace falta publicar nada en npm. Se descarga el repositorio y **se compila solo al instalarlo** (por eso necesita tener `git` instalado). Para fijar una versión concreta, añade `#etiqueta` o `#commit`: `github:sandracabello/vue-design-bridge#v0.1.0`. Si el repositorio es privado, tu máquina tiene que poder hacer `git clone` de él.
+
+### 2. Desde tu ordenador (para probarlo o desarrollarlo)
+
+La forma recomendada es empaquetarlo y instalar el fichero:
+
+```bash
+cd /ruta/a/vue-design-bridge
+npm pack                                   # genera vue-design-bridge-0.1.0.tgz
+
+cd /ruta/a/tu-proyecto
+npm install -D /ruta/a/vue-design-bridge/vue-design-bridge-0.1.0.tgz
+```
+
+También se puede instalar directamente desde la carpeta, que crea un **enlace simbólico**: los cambios del plugin se ven al momento, pero hay que recompilarlo con `npm run build:plugin` en el repositorio.
+
+```bash
+npm install -D /ruta/a/vue-design-bridge
+```
+
+Con el enlace, el plugin ya se encarga de que Vite pueda servir sus ficheros desde fuera del proyecto y de que haya **una sola copia de `vue`** (dos copias romperían Pinia y el router).
+
+### 3. Desde npm
+
+```bash
+npm install -D vue-design-bridge
+```
+
+Solo funciona **cuando alguien lo haya publicado** en el registro de npm, y publicarlo es una decisión tuya, con tu cuenta: desde este repositorio, `npm publish` compila el plugin y sube los ficheros de `files` de `package.json`. A fecha de 2026-12-23 el nombre `vue-design-bridge` está libre.
+
+### Activarlo
+
+Añade el plugin en el `vite.config.ts` de tu proyecto, **antes** de `vue()`:
+
+```ts
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
+import designBridge from 'vue-design-bridge'
+
+export default defineConfig({
+  plugins: [
+    designBridge({ include: ['src/'], themeFile: 'src/style.css' }),
+    vue(),
+    tailwindcss(),
+  ],
+})
+```
+
+Arranca `npm run dev` y abre `http://localhost:5173/__design-bridge`. No hay que tocar `main.ts`. Las fuentes de la interfaz (`@fontsource…`) y `magic-string` se instalan solas con el paquete. Las vistas que necesiten router o Pinia necesitan un `design-bridge.setup.ts` ([ver más abajo](#vistas-con-contexto-router-pinia)), y las opciones están [al final](#opciones).
+
+### Actualizarlo
+
+Con GitHub, vuelve a ejecutar el `npm install` del paso 1 (o `npm update vue-design-bridge`). Con un tarball, genera uno nuevo con `npm pack` y reinstálalo. Con npm, `npm update vue-design-bridge`.
 
 ## El workbench
 
@@ -43,6 +114,12 @@ En **Individual**, el inspector deja ajustar cada prop (selector, casilla o camp
 Un **estado** es una combinación de props con nombre («Botón deshabilitado»). Se guarda en `.design-bridge/states.json`, para poder versionarlo en git, y sale en la rejilla junto a las variantes automáticas.
 
 Qué valores se usan la primera vez: solo para las props **obligatorias** (la primera opción de una variante, `false` en un booleano, un texto de ejemplo). Las opcionales se dejan sin valor, así el componente enseña su propio valor por defecto. En Rejilla y Matriz el contenido del slot es fijo («Texto de ejemplo»).
+
+### Skill para tu agente
+
+El botón de descarga de la barra de iconos ofrece un `SKILL.md` base (`design-bridge/skill/SKILL.md`). Instruye a un agente con acceso a Figma para que, al terminar cada tarea, **compare el código con el diseño y te diga qué falta diseñar**: componentes, variantes, vistas y tokens. Solo informa: no escribe en Figma ni cambia el código.
+
+Cópialo en el proyecto que diseñas, en `.claude/skills/design-bridge-sync/SKILL.md`, y rellena su sección «Configuración del proyecto». El fichero se genera con la dirección del servidor de desarrollo (`/__dsb/skill`), y de ahí lee el agente el catálogo (`/__dsb/files`).
 
 ### Vistas con contexto (router, Pinia…)
 
@@ -104,7 +181,7 @@ El plugin no impone ninguna estructura. Lo único que mira son las carpetas de `
 - **Vistas y componentes.** Es vista lo que está en una carpeta `views/` o `pages/`, esté donde esté. Si tu convención es otra (`screens/`, `routes/`), la opción `views`.
 - **El CSS global** (el de Tailwind y su `@theme`) no tiene que llamarse `src/style.css`: se encuentra solo, aunque esté fuera de `include` (p. ej. `resources/css/app.css`). Si no lo encuentra, `themeFile`.
 
-**Un proyecto concreto, no una carpeta cualquiera.** El plugin vive dentro del `vite.config.ts` del proyecto que muestra (copiando `design-bridge/` y añadiendo una línea). Todavía no hay una forma de «abrir» un proyecto externo desde fuera, con un `npx design-bridge ../mi-proyecto`: está pensado, pero no construido.
+**Un proyecto concreto, no una carpeta cualquiera.** El plugin se instala dentro del proyecto que muestra, como dependencia, y se activa con una línea en su `vite.config.ts`. Todavía no hay una forma de «abrir» un proyecto externo desde fuera, con un `npx design-bridge ../mi-proyecto`: está pensado, pero no construido.
 
 ## Cómo funciona
 
@@ -121,7 +198,12 @@ design-bridge/
   client/workbench/   La interfaz: árbol, lienzo, rejilla, matriz e inspector
   client/render.ts    Monta un solo .vue dentro del iframe del lienzo
   client/recorder.ts  Graba las llamadas HTTP de la app en vivo
+  skill/SKILL.md      Plantilla del skill para el agente (se descarga desde el workbench)
+  dist/               El plugin compilado a JS (lo genera scripts/build.mjs; no se versiona)
+scripts/build.mjs     Compila el plugin a design-bridge/dist (npm run build:plugin)
 ```
+
+El **servidor** (`server/`) se compila a JavaScript porque Vite no compila TypeScript que venga de `node_modules`. El **cliente** (`client/`) se publica tal cual y lo sirve y compila Vite con rutas `/@fs/…`.
 
 1. **Descubrir.** El servidor recorre las carpetas de `include`, lee cada `.vue` con `@vue/compiler-sfc` y extrae las props de `defineProps<{…}>()`.
 2. **Renderizar.** El lienzo es un iframe de `/__design-bridge/render` que importa el `.vue` con Vite y lo monta con las props que le llegan por `postMessage`. Por eso se actualiza en caliente y no necesita historias.
@@ -129,13 +211,9 @@ design-bridge/
 
 En producción no queda nada: el plugin solo se aplica con `vite dev`, así que el código de tu app no lo menciona.
 
-## Usarlo en tu proyecto
+## Configurarlo
 
-1. Copia la carpeta `design-bridge/`.
-2. En `vite.config.ts`, añade `designBridge({ include: ['src/'], themeFile: 'src/style.css' })` **antes** de `vue()`.
-3. Instala `@fontsource-variable/manrope` y `@fontsource/jetbrains-mono`, que usa la interfaz del workbench.
-
-No hay que tocar `main.ts`.
+Una vez [instalado](#instalarlo-en-tu-proyecto), se configura con las opciones de `designBridge({ … })` en `vite.config.ts`.
 
 ### Opciones
 
@@ -168,6 +246,6 @@ El plugin no depende del backend: solo del frontend (Vue 3, Vite y Tailwind v4).
 1. **Enlace con Figma.** Asociar cada componente o variante con su frame mediante un `figma-map.json`, y verlo al lado. Lo que no tenga frame queda marcado como «sin diseño»: la lista de lo que Figma no tiene.
 2. **Ver los tokens.** Mostrar en el workbench los tokens del `@theme` de Tailwind, solo lectura, como hace Histoire.
 3. **Controles de objetos y arrays** con un campo JSON, y fondo, ancho y tema del lienzo.
-4. **Empaquetarlo** con su propio `package.json` y un `npx design-bridge ../proyecto`.
+4. **`npx design-bridge ../proyecto`**: abrir un proyecto externo sin instalar nada en él.
 
 Hay más detalle en `roadmap.md`.

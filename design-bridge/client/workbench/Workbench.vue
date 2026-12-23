@@ -289,6 +289,10 @@ function cycleTheme() {
   }
 }
 
+// ---------- Skill para el agente (se ofrece para descargar) ----------
+
+const skillOpen = ref(false)
+
 // ---------- Ancho del lienzo ----------
 
 const PRESET_KEY = 'dsb:preset'
@@ -444,6 +448,10 @@ function typingInField(e: KeyboardEvent) {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
 }
 function onShortcut(e: KeyboardEvent) {
+  if (e.key === 'Escape' && skillOpen.value) {
+    skillOpen.value = false
+    return
+  }
   const cmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'
   if (!cmdK && (e.key !== '/' || typingInField(e) || e.metaKey || e.ctrlKey || e.altKey)) return
   e.preventDefault()
@@ -499,8 +507,22 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" class="wb-rail__fill" /></svg>
           <span class="wb-sr">Tema: {{ THEME_LABELS[themeChoice] }}. Pulsa para cambiar.</span>
         </button>
+        <button type="button" class="wb-rail__btn" title="Skill para tu agente" aria-haspopup="dialog" :aria-expanded="skillOpen" aria-controls="wb-skill" @click="skillOpen = !skillOpen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+          <span class="wb-sr">Skill para tu agente</span>
+        </button>
       </div>
     </div>
+
+    <template v-if="skillOpen">
+      <div class="wb-pop__scrim" aria-hidden="true" @click="skillOpen = false" />
+      <section id="wb-skill" class="wb-pop" role="dialog" aria-labelledby="wb-skill-title">
+        <h2 id="wb-skill-title" class="wb-pop__title">Skill para tu agente</h2>
+        <p class="wb-pop__text">Instrucciones para que tu agente compare el código con tu diseño de Figma al terminar cada tarea y te diga <strong>qué falta diseñar</strong>. Solo informa: no escribe en Figma ni cambia el código.</p>
+        <p class="wb-pop__text">Cópiala en tu proyecto, en <code>.claude/skills/design-bridge-sync/SKILL.md</code>, y rellena su sección «Configuración del proyecto».</p>
+        <a class="wb-btn wb-btn--primary wb-pop__download" href="/__dsb/skill" download="SKILL.md" @click="skillOpen = false">Descargar SKILL.md</a>
+      </section>
+    </template>
 
     <aside class="wb-side" :style="{ left: `${RAIL_WIDTH}px`, width: `${SIDEBAR_WIDTH}px` }">
       <header class="wb-side__head">

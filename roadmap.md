@@ -130,15 +130,19 @@ Si algún día se copia código literal, **hay que conservar su aviso de licenci
 - [ ] Probarla contra un backend real (Rails, Laravel…), que sigue sin probarse.
 
 ### Fase 7: paquete
-- [ ] `package.json` propio con `exports`, `files` y `peerDependencies` (`vite`, `vue`, `tailwindcss`).
-- [ ] Decidir dónde van las fuentes `@fontsource-variable/manrope` y `@fontsource/jetbrains-mono`: hoy están en `dependencies` del proyecto y el resto está en `devDependencies`.
-- [ ] Compilar servidor y cliente a JS.
-- [ ] Probar con `npm pack` o `npm link` en un proyecto vacío.
+- [x] `package.json` propio con `exports`, `files` y `peerDependencies` (`vite`, `vue`, `tailwindcss`, `@vitejs/plugin-vue`). Se quitó `private`.
+- [x] Fuentes `@fontsource-variable/manrope` y `@fontsource/jetbrains-mono` como `dependencies` del paquete (se instalan solas).
+- [x] Compilar el servidor a JS (`scripts/build.mjs`, esbuild, en `design-bridge/dist`) y generar los tipos con `tsc`. El cliente (`.vue` y `.ts`) se publica tal cual y lo compila Vite.
+- [x] Probar con `npm pack` y con instalación desde carpeta (enlace simbólico) en un proyecto aparte: el workbench, la API, el skill y el cliente responden, y hay una sola copia de `vue`. 
+- [ ] Probar la instalación **desde GitHub** (`npm install github:sandracabello/vue-design-bridge`): solo se puede tras subir estos cambios.
+- [ ] Probarlo en un proyecto real tuyo, con su `design-bridge.setup.ts`.
+- [ ] Publicar en npm (decisión de Sandra): `npm publish`. El nombre `vue-design-bridge` estaba libre el 2026-12-23.
 - [ ] Después, el `npx design-bridge ../proyecto`.
 
 ### Fase 8: skills de agente
 - [ ] Generar estados útiles a partir de las props.
-- [ ] Al terminar cada tarea, listar las variantes y tokens nuevos que hay que pasar a Figma.
+- [x] Al terminar cada tarea, listar las variantes y tokens nuevos que hay que pasar a Figma. **Plantilla creada** (`design-bridge/skill/SKILL.md`) y descargable desde el workbench (`/__dsb/skill`). Pendiente: probarla en un proyecto real con el MCP de Figma y ajustarla.
+- [ ] Hacer que los nombres de Figma coincidan con los de Vue (`AppButton`, `intent`, `size`…): es la convención de la que depende el emparejado.
 - [ ] Exigir en el skill que cada componente nuevo tenga su estado o variante.
 
 ## Riesgos

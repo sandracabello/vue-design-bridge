@@ -82,6 +82,18 @@ body { margin: 0; }
 .wb-rail__btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .wb-rail__fill { fill: currentColor; }
 
+/* Menú que sale de la barra de iconos (el del skill para el agente) */
+.wb-pop__scrim { position: fixed; inset: 0; z-index: 25; }
+.wb-pop {
+  position: fixed; z-index: 30; left: 64px; bottom: 12px; width: 300px; padding: 16px;
+  border: 1px solid var(--wb-line); border-radius: 16px; background: var(--wb-surface); box-shadow: var(--wb-shadow-panel);
+}
+.wb-pop__title { margin: 0 0 8px; font-size: 14px; font-weight: 800; }
+.wb-pop__text { margin: 0 0 10px; color: var(--wb-body); font-size: 12px; }
+.wb-pop__text code { font: 11px var(--wb-mono); overflow-wrap: anywhere; }
+.wb a.wb-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.wb-pop__download { width: 100%; margin-top: 4px; }
+
 /* ---------- Segunda zona: árbol ---------- */
 .wb-side {
   position: fixed; inset: 0 auto 0 56px; z-index: 10;

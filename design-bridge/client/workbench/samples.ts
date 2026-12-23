@@ -5,16 +5,6 @@ export type PropValue = string | boolean | number | null | PropValue[] | { [key:
 /** Valores de previsualización de las props. Una prop ausente significa «que decida el componente» */
 export type PropValues = Record<string, PropValue>
 
-/** Lo que admite un estado guardado: solo valores simples */
-export type PrimitiveValue = string | boolean | number
-
-/** Los valores simples de un conjunto de props. Los objetos y arrays no se guardan: se vuelven a generar del tipo. */
-export function primitiveProps(values: PropValues): Record<string, PrimitiveValue> {
-  const out: Record<string, PrimitiveValue> = {}
-  for (const [k, v] of Object.entries(values)) if (typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number') out[k] = v
-  return out
-}
-
 const TEXTS: Record<string, string> = {
   title: 'Título de ejemplo',
   subtitle: 'Subtítulo de ejemplo',

@@ -110,6 +110,8 @@ Para que la comparación funcione y el catálogo los muestre, cada componente o 
   }
   ```
 
+  Si el componente recibe un modelo (`item: ExerciseItemModel`), el estado puede llevar ese objeto, entero, en sus `props`. Basta con lo que cambia respecto al ejemplo que genera el catálogo.
+
 ## Límites que conviene recordar
 
 - El catálogo solo deduce variantes de **uniones de literales y booleanos**. Un objeto, un array o una prop sin tipar no genera variantes: si el diseño las tiene, avísalo como «sin emparejar».

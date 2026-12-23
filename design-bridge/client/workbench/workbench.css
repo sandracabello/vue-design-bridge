@@ -197,6 +197,10 @@ body { margin: 0; }
   border: 1px solid var(--wb-line); border-radius: var(--wb-r-control); background: var(--wb-input);
   font: 11px/1.5 var(--wb-mono); color: var(--wb-body); white-space: pre;
 }
+.wb-json--edit { width: 100%; min-height: 110px; resize: vertical; display: block; }
+.wb-json--edit[aria-invalid='true'] { border-color: var(--wb-danger-text); }
+.wb-field__error { font: 11px/1.4 var(--wb-font); color: var(--wb-danger-text); }
+.wb-field__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .wb-field--check { flex-direction: row; align-items: center; height: 28px; gap: 8px; }
 .wb-naming { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .wb-props__hint { margin: 10px 0 0; font-size: 11px; color: var(--wb-muted); }

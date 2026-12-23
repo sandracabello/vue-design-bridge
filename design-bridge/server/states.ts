@@ -4,9 +4,12 @@
  * versionarlos en git. Son datos de previsualización: no tocan ningún .vue.
  */
 
+/** Lo que puede valer una prop de un estado: JSON (los objetos y listas son los datos de los modelos) */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
 export interface DesignState {
   name: string
-  props: Record<string, string | boolean | number>
+  props: Record<string, JsonValue>
   slot?: string
 }
 
@@ -18,6 +21,10 @@ export const STATES_FILE = '.design-bridge/states.json'
 const MAX_NAME = 60
 const MAX_SLOT = 500
 const MAX_PROPS = 50
+/** Un modelo de ejemplo no tiene por qué ser profundo: más que esto casi seguro es un error (o un ciclo) */
+const MAX_DEPTH = 8
+/** Tamaño de las props de un estado, ya escritas: el fichero se versiona en git y tiene que seguir siendo legible */
+const MAX_PROPS_CHARS = 50_000
 
 /** Lee el contenido del JSON. `null` (no existe todavía) es un fichero vacío; si está corrupto, falla en vez de pisarlo. */
 export function parseStates(text: string | null): StatesFile {
@@ -43,6 +50,16 @@ export function parseStates(text: string | null): StatesFile {
   return out
 }
 
+/** ¿Es un valor que se puede guardar como JSON? Números finitos, objetos planos y no demasiado hondos */
+function isJson(v: unknown, depth: number): boolean {
+  if (depth > MAX_DEPTH) return false
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true
+  if (typeof v === 'number') return Number.isFinite(v)
+  if (Array.isArray(v)) return v.every((x) => isJson(x, depth + 1))
+  if (typeof v === 'object') return Object.getPrototypeOf(v) === Object.prototype && Object.values(v as object).every((x) => isJson(x, depth + 1))
+  return false
+}
+
 /** El cuerpo viene del navegador: comprueba la forma antes de guardarlo */
 export function validateState(x: unknown): DesignState {
   const s = x as Partial<DesignState> | null
@@ -55,10 +72,10 @@ export function validateState(x: unknown): DesignState {
   if (entries.length > MAX_PROPS) throw new Error(`Un estado no puede tener más de ${MAX_PROPS} props.`)
   const props: DesignState['props'] = {}
   for (const [k, v] of entries) {
-    const valid = typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
-    if (!valid) throw new Error(`La prop «${k}» solo puede ser texto, número o booleano.`)
-    props[k] = v
+    if (!isJson(v, 0)) throw new Error(`La prop «${k}» solo puede ser texto, número, booleano, lista u objeto (máximo ${MAX_DEPTH} niveles).`)
+    props[k] = v as JsonValue
   }
+  if (JSON.stringify(props).length > MAX_PROPS_CHARS) throw new Error(`Las props del estado ocupan demasiado (más de ${MAX_PROPS_CHARS / 1000} mil caracteres).`)
   if (s.slot !== undefined && (typeof s.slot !== 'string' || s.slot.length > MAX_SLOT)) throw new Error(`El contenido del slot debe ser texto de hasta ${MAX_SLOT} caracteres.`)
   return { name, props, ...(s.slot ? { slot: s.slot } : {}) }
 }

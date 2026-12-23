@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { api } from '../api'
 import type { WorkbenchFile } from '../../server/files'
 import type { DesignState } from '../../server/states'
+import type { PropDef } from '../../server/props'
 import { groupFiles } from './tree'
 import { INSPECTOR_INSET, INSPECTOR_WIDTH, PRESETS, RAIL_WIDTH, SIDEBAR_WIDTH, fitFrame, isPresetId, type PresetId } from './layout'
-import { primitiveProps, sampleProps, type PropValue, type PropValues } from './samples'
+import { sampleProps, type PropValue, type PropValues } from './samples'
+import { cloneSample, parseJsonProp, savableProps } from './json'
 import { filesOnScreen, normalizePath, type OnScreen } from './onscreen'
 import VariantGrid from './VariantGrid.vue'
 import PropsMatrix from './PropsMatrix.vue'
@@ -61,6 +63,9 @@ const stateError = ref('')
 
 /** Un objeto o una lista, tal como se enseña: JSON con sangría */
 const jsonText = (v: unknown) => JSON.stringify(v, null, 2)
+/** Lo que se está escribiendo en cada campo JSON (puede no ser válido todavía) y por qué no lo es */
+const jsonDrafts = ref<Record<string, string>>({})
+const jsonErrors = ref<Record<string, string>>({})
 
 const controls = computed(() => (current.value?.props ?? []).filter((p) => p.kind !== 'unknown'))
 const fileStates = computed(() => (current.value ? allStates.value[current.value.file] ?? [] : []))
@@ -68,6 +73,12 @@ const fileStates = computed(() => (current.value ? allStates.value[current.value
 function resetValues() {
   values.value = sampleProps(current.value?.props ?? [])
   slotText.value = ''
+  clearJsonDrafts()
+}
+
+function clearJsonDrafts() {
+  jsonDrafts.value = {}
+  jsonErrors.value = {}
 }
 
 /** Un número escrito a medias (vacío, «-», «1e») no es un valor: la prop queda sin valor en vez de llegar como NaN */
@@ -83,12 +94,48 @@ function setValue(name: string, v: PropValue | undefined) {
   values.value = next
 }
 
+/**
+ * El JSON de un objeto o una lista, mientras se escribe. Si es válido, el lienzo lo recibe al momento; si no,
+ * se conserva el último valor bueno y se dice por qué.
+ */
+function editJson(p: PropDef, text: string) {
+  jsonDrafts.value = { ...jsonDrafts.value, [p.name]: text }
+  const r = parseJsonProp(text, p.kind as 'object' | 'array')
+  if (!r.ok) {
+    jsonErrors.value = { ...jsonErrors.value, [p.name]: r.reason }
+    return
+  }
+  const { [p.name]: _gone, ...rest } = jsonErrors.value
+  jsonErrors.value = rest
+  setValue(p.name, r.value)
+}
+
+/** Vuelve al ejemplo del tipo (y, si la prop era opcional y no tenía valor, la activa con él) */
+function resetJson(p: PropDef) {
+  dropJsonDraft(p.name)
+  setValue(p.name, cloneSample(p))
+}
+
+/** Una prop opcional vuelve a quedar sin valor: lo decide el componente */
+function removeJson(p: PropDef) {
+  dropJsonDraft(p.name)
+  setValue(p.name, undefined)
+}
+
+function dropJsonDraft(name: string) {
+  const { [name]: _d, ...drafts } = jsonDrafts.value
+  const { [name]: _e, ...errors } = jsonErrors.value
+  jsonDrafts.value = drafts
+  jsonErrors.value = errors
+}
+
 function applyState() {
   const s = fileStates.value.find((x) => x.name === stateName.value)
   if (!s) return resetValues()
-  // Un estado guarda solo los valores simples: los objetos y listas se completan con el ejemplo del tipo
+  // Un estado guarda lo que cambiaste: lo demás (los modelos sin tocar) se completa con el ejemplo del tipo
   values.value = { ...sampleProps(current.value?.props ?? []), ...s.props }
   slotText.value = s.slot ?? ''
+  clearJsonDrafts()
 }
 
 function startNaming() {
@@ -101,7 +148,7 @@ async function saveState() {
   const f = current.value
   const name = draftName.value.trim()
   if (!f || !name) return
-  const r = await api.saveState(f.file, { name, props: primitiveProps(values.value), ...(slotText.value ? { slot: slotText.value } : {}) })
+  const r = await api.saveState(f.file, { name, props: savableProps(values.value, current.value?.props ?? []), ...(slotText.value ? { slot: slotText.value } : {}) })
   if (!r.ok) {
     stateError.value = r.reason
     return
@@ -713,8 +760,27 @@ onBeforeUnmount(() => {
             </label>
             <div v-else-if="p.kind === 'object' || p.kind === 'array'" class="wb-field">
               <span>{{ p.name }} <em class="wb-field__type">{{ p.typeLabel }}</em></span>
-              <pre class="wb-json" tabindex="0" :aria-label="`Datos de ejemplo de ${p.name}`">{{ jsonText(values[p.name] ?? p.sample) }}</pre>
-              <small class="wb-field__hint">{{ p.name in values ? 'Datos de ejemplo generados a partir del tipo.' : 'Opcional: lo decide el componente. Así sería un ejemplo.' }}</small>
+              <template v-if="p.name in values">
+                <textarea
+                  class="wb-json wb-json--edit"
+                  spellcheck="false"
+                  :aria-label="`Datos de ${p.name}, en JSON`"
+                  :aria-invalid="!!jsonErrors[p.name]"
+                  :value="jsonDrafts[p.name] ?? jsonText(values[p.name])"
+                  @input="editJson(p, ($event.target as HTMLTextAreaElement).value)"
+                />
+                <small v-if="jsonErrors[p.name]" class="wb-field__error" role="alert">{{ jsonErrors[p.name] }} Se mantiene el último valor válido.</small>
+                <small v-else class="wb-field__hint">Generado a partir del tipo. Edítalo y el lienzo se actualiza.</small>
+                <span class="wb-field__actions">
+                  <button type="button" class="wb-btn wb-btn--outline" @click="resetJson(p)">Restablecer ejemplo</button>
+                  <button v-if="p.optional" type="button" class="wb-btn wb-btn--outline" @click="removeJson(p)">Quitar</button>
+                </span>
+              </template>
+              <template v-else>
+                <pre class="wb-json" tabindex="0" :aria-label="`Ejemplo de ${p.name}`">{{ jsonText(p.sample) }}</pre>
+                <small class="wb-field__hint">Opcional: lo decide el componente.</small>
+                <span class="wb-field__actions"><button type="button" class="wb-btn wb-btn--outline" @click="resetJson(p)">Enviar este ejemplo</button></span>
+              </template>
             </div>
             <div v-else-if="p.kind === 'component'" class="wb-field">
               <span>{{ p.name }} <em class="wb-field__type">{{ p.typeLabel }}</em></span>

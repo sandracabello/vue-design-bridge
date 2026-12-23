@@ -18,6 +18,15 @@ describe('validateState', () => {
     expect(validateState({ name: 'a', props: { price: 9.9 } }).props).toEqual({ price: 9.9 })
   })
 
+  it('acepta datos de modelos: objetos, listas, anidados y null', () => {
+    const props = { item: { name: 'Press', sets: [{ id: 'a', done: false }], note: null }, weeks: [[{ day: 1 }]] }
+    expect(validateState({ name: 'a', props }).props).toEqual(props)
+  })
+
+  it('acepta una prop con un valor null', () => {
+    expect(validateState({ name: 'a', props: { last: null } }).props).toEqual({ last: null })
+  })
+
   it('el slot es opcional y no se guarda vacío', () => {
     expect(validateState({ name: 'a', props: {}, slot: '' })).toEqual({ name: 'a', props: {} })
   })
@@ -28,7 +37,11 @@ describe('validateState', () => {
     ['props que no es un objeto', { name: 'a', props: [] }, /objeto/],
     ['prop con un número que no es finito', { name: 'a', props: { n: NaN } }, /«n»/],
     ['prop con Infinity', { name: 'a', props: { n: Infinity } }, /«n»/],
-    ['prop con un objeto', { name: 'a', props: { o: {} } }, /«o»/],
+    ['prop con un número no finito dentro de un objeto', { name: 'a', props: { o: { n: NaN } } }, /«o»/],
+    ['prop con un número no finito dentro de una lista', { name: 'a', props: { l: [1, Infinity] } }, /«l»/],
+    ['prop demasiado honda', { name: 'a', props: { o: JSON.parse('{"a":'.repeat(10) + '1' + '}'.repeat(10)) } }, /«o»/],
+    ['prop que no es un objeto plano (una fecha)', { name: 'a', props: { d: new Date() } }, /«d»/],
+    ['props demasiado grandes', { name: 'a', props: { big: 'x'.repeat(50_001) } }, /demasiado/],
     ['slot que no es texto', { name: 'a', props: {}, slot: 5 }, /slot/],
     ['slot muy largo', { name: 'a', props: {}, slot: 'x'.repeat(501) }, /500/],
     ['null', null, /inválido/],

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { primitiveProps, sampleProps, sampleText } from '../design-bridge/client/workbench/samples'
+import { sampleProps, sampleText } from '../design-bridge/client/workbench/samples'
 import type { PropDef } from '../design-bridge/server/props'
 
 const def = (p: Partial<PropDef> & { name: string }): PropDef => ({ kind: 'unknown', optional: false, default: null, ...p })
@@ -77,9 +77,5 @@ describe('props con objetos y listas (los ejemplos salen del tipo)', () => {
 
   it('un componente opcional se deja sin valor: lo decide el componente', () => {
     expect(sampleProps([def({ name: 'icon', kind: 'component', optional: true, sample: { __dsb: 'component' } })])).toEqual({})
-  })
-
-  it('un estado solo guarda lo simple', () => {
-    expect(primitiveProps({ a: 'x', b: true, c: 3, d: null, e: { z: 1 }, f: [1] })).toEqual({ a: 'x', b: true, c: 3 })
   })
 })

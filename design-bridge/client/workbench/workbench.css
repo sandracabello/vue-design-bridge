@@ -190,6 +190,13 @@ body { margin: 0; }
   border: 1px solid var(--wb-line); border-radius: var(--wb-r-control); background: var(--wb-input); color: var(--wb-ink);
 }
 .wb-field select { appearance: none; padding-right: 22px; background: var(--wb-input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8e97' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; }
+.wb-field__type { margin-left: 4px; font-style: normal; color: var(--wb-accent-text); }
+.wb-field__hint { font: 11px var(--wb-sans, inherit); color: var(--wb-muted); }
+.wb-json {
+  margin: 0; max-height: 150px; overflow: auto; padding: 8px 10px;
+  border: 1px solid var(--wb-line); border-radius: var(--wb-r-control); background: var(--wb-input);
+  font: 11px/1.5 var(--wb-mono); color: var(--wb-body); white-space: pre;
+}
 .wb-field--check { flex-direction: row; align-items: center; height: 28px; gap: 8px; }
 .wb-naming { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .wb-props__hint { margin: 10px 0 0; font-size: 11px; color: var(--wb-muted); }

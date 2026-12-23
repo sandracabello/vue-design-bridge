@@ -74,7 +74,8 @@ describe('package.json', () => {
 
     const missing = new Set<string>()
     for (const file of sources) {
-      const text = fs.readFileSync(file, 'utf8')
+      // Sin comentarios: un `import X from '…'` escrito en un comentario no es un import
+      const text = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
       for (const m of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
         const spec = m[1]
         if (spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('node:')) continue

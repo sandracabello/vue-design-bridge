@@ -5,7 +5,7 @@ import type { WorkbenchFile } from '../../server/files'
 import type { DesignState } from '../../server/states'
 import { groupFiles } from './tree'
 import { INSPECTOR_INSET, INSPECTOR_WIDTH, PRESETS, RAIL_WIDTH, SIDEBAR_WIDTH, fitFrame, isPresetId, type PresetId } from './layout'
-import { sampleProps, type PropValue, type PropValues } from './samples'
+import { primitiveProps, sampleProps, type PropValue, type PropValues } from './samples'
 import { filesOnScreen, normalizePath, type OnScreen } from './onscreen'
 import VariantGrid from './VariantGrid.vue'
 import PropsMatrix from './PropsMatrix.vue'
@@ -59,6 +59,9 @@ const naming = ref(false)
 const draftName = ref('')
 const stateError = ref('')
 
+/** Un objeto o una lista, tal como se enseña: JSON con sangría */
+const jsonText = (v: unknown) => JSON.stringify(v, null, 2)
+
 const controls = computed(() => (current.value?.props ?? []).filter((p) => p.kind !== 'unknown'))
 const fileStates = computed(() => (current.value ? allStates.value[current.value.file] ?? [] : []))
 
@@ -83,7 +86,8 @@ function setValue(name: string, v: PropValue | undefined) {
 function applyState() {
   const s = fileStates.value.find((x) => x.name === stateName.value)
   if (!s) return resetValues()
-  values.value = { ...s.props }
+  // Un estado guarda solo los valores simples: los objetos y listas se completan con el ejemplo del tipo
+  values.value = { ...sampleProps(current.value?.props ?? []), ...s.props }
   slotText.value = s.slot ?? ''
 }
 
@@ -97,7 +101,7 @@ async function saveState() {
   const f = current.value
   const name = draftName.value.trim()
   if (!f || !name) return
-  const r = await api.saveState(f.file, { name, props: { ...values.value }, ...(slotText.value ? { slot: slotText.value } : {}) })
+  const r = await api.saveState(f.file, { name, props: primitiveProps(values.value), ...(slotText.value ? { slot: slotText.value } : {}) })
   if (!r.ok) {
     stateError.value = r.reason
     return
@@ -375,7 +379,7 @@ const matrixOn = computed(() => mode.value === 'files' && shownArrangement.value
 /** Cualquier disposición que sustituye al iframe individual */
 const multi = computed(() => gridOn.value || matrixOn.value)
 /** Primero las automáticas (de las props) y después las manuales (los estados guardados) */
-const variants = computed(() => [...autoVariants(current.value?.props ?? []), ...stateVariants(fileStates.value)])
+const variants = computed(() => [...autoVariants(current.value?.props ?? []), ...stateVariants(fileStates.value, current.value?.props ?? [])])
 /** Sirve para volver a montar la rejilla entera al pulsar «Recargar» */
 const gridKey = ref(0)
 
@@ -707,6 +711,15 @@ onBeforeUnmount(() => {
               <span>{{ p.name }}</span>
               <input type="number" step="any" :value="(values[p.name] as number | undefined) ?? ''" :placeholder="p.optional ? 'sin valor' : ''" @input="setNumber(p.name, $event.target as HTMLInputElement)" />
             </label>
+            <div v-else-if="p.kind === 'object' || p.kind === 'array'" class="wb-field">
+              <span>{{ p.name }} <em class="wb-field__type">{{ p.typeLabel }}</em></span>
+              <pre class="wb-json" tabindex="0" :aria-label="`Datos de ejemplo de ${p.name}`">{{ jsonText(values[p.name] ?? p.sample) }}</pre>
+              <small class="wb-field__hint">{{ p.name in values ? 'Datos de ejemplo generados a partir del tipo.' : 'Opcional: lo decide el componente. Así sería un ejemplo.' }}</small>
+            </div>
+            <div v-else-if="p.kind === 'component'" class="wb-field">
+              <span>{{ p.name }} <em class="wb-field__type">{{ p.typeLabel }}</em></span>
+              <small class="wb-field__hint">Es un componente: de momento no se puede rellenar desde aquí.</small>
+            </div>
             <label v-else class="wb-field">
               <span>{{ p.name }}</span>
               <input type="text" :value="(values[p.name] as string | undefined) ?? ''" :placeholder="p.optional ? 'sin valor' : ''" @input="setValue(p.name, ($event.target as HTMLInputElement).value)" />

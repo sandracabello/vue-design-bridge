@@ -79,7 +79,7 @@ Arranca `npm run dev` y abre `http://localhost:5173/__design-bridge`. No hay que
 
 ### Actualizarlo
 
-Con GitHub, vuelve a ejecutar el `npm install` del paso 1 (o `npm update vue-design-bridge`). Con un tarball, genera uno nuevo con `npm pack` y reinstálalo. Con npm, `npm update vue-design-bridge`.
+Con GitHub, `npm update vue-design-bridge` lleva el paquete al último commit de `main`; en tu proyecto solo cambia el commit fijado en `package-lock.json`. Con un tarball, genera uno nuevo con `npm pack` y reinstálalo. Con npm, también `npm update vue-design-bridge`. Después **reinicia el servidor de desarrollo** (`npm run dev`) para que cargue el plugin nuevo.
 
 ## El workbench
 
@@ -112,6 +112,8 @@ Cada celda es el componente real, así que **se actualiza en caliente** al guard
 En **Individual**, el inspector deja ajustar cada prop (selector, casilla o campo de texto) y el contenido del *slot*. Son datos de prueba: **no se escriben en ningún fichero**.
 
 Un **estado** es una combinación de props con nombre («Botón deshabilitado»). Se guarda en `.design-bridge/states.json`, para poder versionarlo en git, y sale en la rejilla junto a las variantes automáticas.
+
+**Componentes que reciben modelos.** Si una prop es un objeto o una lista (`item: ExerciseItemModel`, `weeks: CalendarCellModel[][]`), el catálogo lee el tipo, aunque esté en otro fichero, y construye un dato de ejemplo: la primera opción de cada unión de literales, un texto, un `10` o un `false` según el campo, y una lista de un elemento. Así el componente se puede renderizar sin que escribas datos de prueba. Lo mismo sirve para `type Variant = 'a' | 'b'` y `interface Props`, y `number | null` se trata como `number`.
 
 Qué valores se usan la primera vez: solo para las props **obligatorias** (la primera opción de una variante, `false` en un booleano, un texto de ejemplo). Las opcionales se dejan sin valor, así el componente enseña su propio valor por defecto. En Rejilla y Matriz el contenido del slot es fijo («Texto de ejemplo»).
 
@@ -233,7 +235,9 @@ El plugin no depende del backend: solo del frontend (Vue 3, Vite y Tailwind v4).
 
 ## Límites conocidos
 
-- **Props sin tipar.** Un componente sin `defineProps<{…}>()` solo se puede ver con su contenido. Un objeto, un array o una función como prop no se pueden ajustar desde el inspector.
+- **Props sin tipar.** Un componente sin `defineProps<{…}>()` solo se puede ver con su contenido.
+- **Objetos y listas.** Los datos de ejemplo salen de los tipos, pero **todavía no se pueden editar** desde el inspector, solo verlos. Se leen los `interface` y `type` del propio fichero y de otros ficheros del proyecto (con rutas relativas y con los alias de tu Vite). No se leen los tipos que vienen de un paquete de `node_modules`, ni los condicionales o mapeados, y los genéricos quedan con sus parámetros en `null`. Una función como prop se envía como `null`.
+- **Componentes como prop** (un `icon: Component`): se reconocen, pero no se rellenan; si el componente los exige, puede salir un aviso o un hueco.
 - **Matrices grandes.** Un cruce de dos ejes de 64 valores serían 4.096 iframes. Cargan de forma perezosa, pero puede ir lento.
 - **Datos de una API.** Un componente que los necesite requiere que el `setup` los simule, o grabarlos en el modo en vivo. El workbench no los inventa.
 - **Los iframes no siguen el tema oscuro del workbench.** Son tu app. El fondo, el ancho y un tema claro u oscuro para el lienzo están pendientes.

@@ -1,4 +1,6 @@
+import path from 'node:path'
 import { extractProps, type PropDef } from './props'
+import type { TypeResolver } from './types'
 
 export type FileKind = 'component' | 'view'
 
@@ -32,14 +34,19 @@ export function classifyFile(file: string, viewDirs: string[] = DEFAULT_VIEW_DIR
 }
 
 /** Describe una lista de .vue (ruta + contenido): tipo, nombre y props. Ordenada por carpeta y nombre. */
-export function describeFiles(files: { file: string; source: string }[], viewDirs: string[] = DEFAULT_VIEW_DIRS): FileInfo[] {
+export function describeFiles(
+  files: { file: string; source: string }[],
+  viewDirs: string[] = DEFAULT_VIEW_DIRS,
+  /** Para leer los tipos de las props que están en otros ficheros: la raíz del proyecto y cómo seguir los imports */
+  types?: { root: string; resolver: TypeResolver },
+): FileInfo[] {
   return files
     .map(({ file, source }): FileInfo => {
       const slash = file.lastIndexOf('/')
       let props: PropDef[] = []
       let error: string | undefined
       try {
-        props = extractProps(source)
+        props = extractProps(source, types && { file: path.resolve(types.root, file), resolver: types.resolver })
       } catch (e) {
         error = (e as Error).message
       }

@@ -12,9 +12,13 @@ export interface Variant {
   slot?: string
 }
 
-/** Los estados guardados (`states.json`) como variantes manuales, para mostrarlos junto a las automáticas */
-export function stateVariants(states: DesignState[]): Variant[] {
-  return states.map((s) => ({ id: `state:${s.name}`, label: s.name, props: { ...s.props }, ...(s.slot ? { slot: s.slot } : {}) }))
+/**
+ * Los estados guardados (`states.json`) como variantes manuales, para mostrarlos junto a las automáticas.
+ * Con las props del componente, completa lo que el estado no guarda (los objetos y listas) con sus ejemplos.
+ */
+export function stateVariants(states: DesignState[], defs?: PropDef[]): Variant[] {
+  const base = defs ? sampleProps(defs) : {}
+  return states.map((s) => ({ id: `state:${s.name}`, label: s.name, props: { ...base, ...s.props }, ...(s.slot ? { slot: s.slot } : {}) }))
 }
 
 /** Tope de seguridad: una variante por opción ya es mucho, pero un enum enorme no debe tumbar el lienzo */

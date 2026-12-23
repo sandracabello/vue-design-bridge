@@ -73,3 +73,22 @@ describe('stateVariants', () => {
     expect(stateVariants([state])[0].props).not.toBe(state.props)
   })
 })
+
+describe('estados y datos de ejemplo', () => {
+  const item: PropDef = { name: 'item', kind: 'object', optional: false, default: null, sample: { name: 'Nombre de ejemplo' } }
+  const tone = enumProp('tone', ['a', 'b'])
+
+  it('las variantes automáticas llevan el ejemplo de las props obligatorias de tipo objeto', () => {
+    const v = autoVariants([item, tone])
+    expect(v.every((x) => (x.props.item as any).name === 'Nombre de ejemplo')).toBe(true)
+  })
+
+  it('un estado se completa con los ejemplos que no guarda, y lo suyo manda', () => {
+    const [v] = stateVariants([{ name: 'A', props: { tone: 'b' } }], [item, tone])
+    expect(v.props).toEqual({ item: { name: 'Nombre de ejemplo' }, tone: 'b' })
+  })
+
+  it('sin las props del componente, un estado queda como se guardó', () => {
+    expect(stateVariants([{ name: 'A', props: { tone: 'b' } }])[0].props).toEqual({ tone: 'b' })
+  })
+})

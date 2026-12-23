@@ -109,14 +109,14 @@ Si algún día se copia código literal, **hay que conservar su aviso de licenci
 
 ### Fase 3: controles al estilo Histoire
 - [x] Mantener los controles de variante, booleano y texto (ahora en el inspector flotante).
-- [ ] Añadir objetos y arrays con un campo JSON (hoy es un límite conocido).
+- [ ] **Editar** objetos y arrays con un campo JSON. La **etapa 1** ya está hecha (2026-12-23): los datos de ejemplo se generan solos a partir de los tipos de las props (`server/types.ts`), también de ficheros importados y con alias, y se ven en el inspector, pero todavía no se editan ni se guardan en un estado. Etapa 3 pendiente: un marcador para las props `Component` (iconos).
 - [ ] Fondo y tema claro u oscuro **del lienzo**. Los anchos ya están. Los iframes siguen siempre en blanco: son la app del proyecto.
 - [x] Tema claro y oscuro de toda la interfaz del workbench, con tokens propios, acento verde y Manrope con JetBrains Mono.
 
 ### Fase 4: datos para las vistas
 - [ ] Mantener `design-bridge.setup.ts` para Pinia y router.
 - [ ] Reutilizar el grabador y `fixtures.json` para vistas con API.
-- [ ] Forma sencilla de dar datos de prueba a un componente sin API.
+- [x] Forma sencilla de dar datos de prueba a un componente sin API: se generan de los tipos (en tokito-trainer pasó de 26 a 33 de 33 componentes que se montan sin error). Falta poder editarlos (Fase 3).
 
 ### Fase 5: interfaz y detalles
 - [x] Tiempo real al guardar (ya lo da Vite): las celdas de la rejilla y la matriz se actualizan solas.

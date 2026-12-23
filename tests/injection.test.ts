@@ -118,6 +118,23 @@ describe('fuera de `vite dev` no se inyecta nada', () => {
   })
 })
 
+describe('bajo Vitest (`mode: test`) no se toca nada', () => {
+  const inTest = () => {
+    const plugin = designBridge({ include: ['src/'], themeFile: 'src/style.css', entry: undefined }) as any
+    plugin.configResolved({ root, command: 'serve', mode: 'test' })
+    return plugin
+  }
+
+  it('no anota los .vue: los tests del proyecto ven el DOM tal cual', () => {
+    const src = fs.readFileSync(file('src/Host.vue'), 'utf8')
+    expect(inTest().transform(src, file('src/Host.vue'))).toBeUndefined()
+  })
+
+  it('no inyecta el grabador', () => {
+    expect(inTest().transformIndexHtml()).toBeUndefined()
+  })
+})
+
 describe('`root`: Vite vive en una subcarpeta', () => {
   const sub = () => {
     fs.mkdirSync(file('app/frontend'), { recursive: true })

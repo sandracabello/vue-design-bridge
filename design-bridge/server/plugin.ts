@@ -7,6 +7,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { annotate } from './sfc'
 import { findThemeFile, scanVueFiles } from './project'
 import { describeFiles, DEFAULT_VIEW_DIRS } from './files'
+import { createTypeResolver, type TypeResolver } from './types'
+import type { Alias } from './imports'
 import { renderHtml, shellHtml, fsUrl, SHELL_PATH, RENDER_PATH } from './pages'
 import { createProxy, isViteRequest, parseAppUrl } from './proxy'
 import { parseFixtures, mergeFixtures, serializeFixtures, FIXTURES_FILE } from './fixtures'
@@ -81,6 +83,8 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
   let viteRoot = process.cwd()
   let publicDir = ''
   let enabled = false
+  /** Sigue los `import` de los tipos de las props (con los alias de Vite) hasta su declaración */
+  let types: TypeResolver = createTypeResolver({ aliases: [], viteRoot: process.cwd() })
 
   const rel = (abs: string) => path.relative(root, abs).split(path.sep).join('/')
   const editable = (relFile: string) =>
@@ -210,7 +214,7 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
     },
 
     /** Navegador del proyecto: todos los .vue incluidos, como componente o vista, con sus props */
-    'GET /files': async () => ({ files: describeFiles(await readVueFiles(), viewDirs).map((f) => ({ ...f, url: urlFor(f.file) })) }),
+    'GET /files': async () => ({ files: describeFiles(await readVueFiles(), viewDirs, { root, resolver: types }).map((f) => ({ ...f, url: urlFor(f.file) })) }),
   }
 
   return {
@@ -237,7 +241,9 @@ export default function designBridge(opts: DesignBridgeOptions = {}): Plugin {
       publicDir = config.publicDir || ''
       root = opts.root ? path.resolve(config.root, opts.root) : config.root
       if (!opts.themeFile) themeFile = findThemeFile(root, include) ?? themeFile
-      enabled = config.command === 'serve'
+      // Solo en `vite dev`. Vitest también arranca Vite en modo `serve` (con `mode: 'test'`): ahí no se anota nada
+      enabled = config.command === 'serve' && config.mode !== 'test'
+      types = createTypeResolver({ aliases: (config.resolve?.alias as Alias[] | undefined) ?? [], viteRoot: config.root })
     },
 
     // Backend que sirve su propio HTML: el grabador entra por el módulo de entrada configurado

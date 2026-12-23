@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sampleProps, sampleText } from '../design-bridge/client/workbench/samples'
+import { primitiveProps, sampleProps, sampleText } from '../design-bridge/client/workbench/samples'
 import type { PropDef } from '../design-bridge/server/props'
 
 const def = (p: Partial<PropDef> & { name: string }): PropDef => ({ kind: 'unknown', optional: false, default: null, ...p })
@@ -48,5 +48,34 @@ describe('sampleText', () => {
   it('conoce nombres habituales y tiene un valor para el resto', () => {
     expect(sampleText('placeholder')).toContain('Escribe')
     expect(sampleText('zzz')).toBe('Texto de ejemplo')
+  })
+})
+
+describe('props con objetos y listas (los ejemplos salen del tipo)', () => {
+  const item = def({ name: 'item', kind: 'object', sample: { name: 'Nombre de ejemplo', sets: [{ n: 1 }] } })
+  const weeks = def({ name: 'weeks', kind: 'array', sample: [[{ day: 1 }]] })
+
+  it('una prop obligatoria de tipo objeto o lista recibe su ejemplo', () => {
+    expect(sampleProps([item, weeks])).toEqual({ item: item.sample, weeks: weeks.sample })
+  })
+
+  it('una opcional se deja sin valor: lo decide el componente', () => {
+    expect(sampleProps([{ ...item, optional: true }])).toEqual({})
+  })
+
+  it('cada llamada devuelve una copia: ninguna variante comparte el objeto con otra', () => {
+    const a = sampleProps([item]) as any
+    const b = sampleProps([item]) as any
+    a.item.sets.push({ n: 2 })
+    expect(b.item.sets).toHaveLength(1)
+    expect((item.sample as any).sets).toHaveLength(1)
+  })
+
+  it('un componente (icono) no se inventa: queda sin valor', () => {
+    expect(sampleProps([def({ name: 'icon', kind: 'component' })])).toEqual({})
+  })
+
+  it('un estado solo guarda lo simple', () => {
+    expect(primitiveProps({ a: 'x', b: true, c: 3, d: null, e: { z: 1 }, f: [1] })).toEqual({ a: 'x', b: true, c: 3 })
   })
 })

@@ -1,7 +1,8 @@
 import { babelParse } from 'vue/compiler-sfc'
 import { parseTemplate } from './sfc'
+import { classify, membersOf, type ModuleInfo, type TypeResolver } from './types'
 
-export type PropKind = 'enum' | 'boolean' | 'string' | 'number' | 'unknown'
+export type PropKind = 'enum' | 'boolean' | 'string' | 'number' | 'object' | 'array' | 'component' | 'unknown'
 
 export interface PropDef {
   name: string
@@ -9,18 +10,32 @@ export interface PropDef {
   options?: string[]
   default?: string | boolean | number | null
   optional: boolean
+  /** Valor de ejemplo sacado del tipo (solo en `object` y `array`): lo que recibe el componente si la prop es obligatoria */
+  sample?: unknown
+  /** El tipo, escrito corto, para enseñarlo: `ExerciseItemModel`, `CalendarCellModel[][]` */
+  typeLabel?: string
+}
+
+/** Dónde está el componente y cómo seguir los `import` de sus tipos. Sin esto solo se leen los tipos del propio fichero. */
+export interface PropsContext {
+  /** Ruta absoluta del .vue */
+  file: string
+  resolver?: TypeResolver
 }
 
 /**
- * Lee las props de un componente desde `defineProps<{...}>()`,
- * incluido `withDefaults(defineProps<...>(), {...})`.
- * Las uniones de strings literales se convierten en variantes.
+ * Lee las props de un componente desde `defineProps<…>()`, incluido
+ * `withDefaults(defineProps<...>(), {...})`. El tipo puede escribirse en el propio `defineProps`, ser
+ * una `interface` o un alias, y estar en el mismo fichero o en otro. Las uniones de strings literales
+ * (también las de un alias) se convierten en variantes; los objetos y arrays, en datos de ejemplo.
  */
-export function extractProps(source: string): PropDef[] {
+export function extractProps(source: string, ctx?: PropsContext): PropDef[] {
   const { descriptor } = parseTemplate(source)
   const block = descriptor.scriptSetup
   if (!block) return []
-  const program = babelParse(block.content, { sourceType: 'module', plugins: ['typescript'] }).program
+  const opts = { sourceType: 'module', plugins: ['typescript'] } as any
+  const program = babelParse(block.content, opts).program
+  const plain = descriptor.script ? babelParse(descriptor.script.content, opts).program : null
 
   let definePropsCall: any = null
   let defaults: Record<string, any> = {}
@@ -46,38 +61,20 @@ export function extractProps(source: string): PropDef[] {
   }
   program.body.forEach(visit)
 
-  const typeLit = definePropsCall?.typeParameters?.params?.[0]
-  if (!typeLit || typeLit.type !== 'TSTypeLiteral') return []
+  const typeArg = (definePropsCall?.typeParameters ?? definePropsCall?.typeArguments)?.params?.[0]
+  // Los tipos pueden estar declarados en cualquiera de los dos bloques <script> del componente
+  const mod: ModuleInfo = { abs: ctx?.file ?? '', body: [...(plain?.body ?? []), ...program.body] }
+  const members = membersOf(typeArg, mod, ctx?.resolver)
+  if (!members) return []
 
-  return typeLit.members
-    .filter((m: any) => m.type === 'TSPropertySignature' && m.key?.type === 'Identifier')
-    .map((m: any): PropDef => {
-      const name = m.key.name
-      const t = m.typeAnnotation?.typeAnnotation
-      const def: PropDef = { name, kind: 'unknown', optional: !!m.optional, default: defaults[name] ?? null }
-      if (!t) return def
-      if (t.type === 'TSBooleanKeyword') def.kind = 'boolean'
-      else if (t.type === 'TSStringKeyword') def.kind = 'string'
-      else if (t.type === 'TSNumberKeyword') def.kind = 'number'
-      else {
-        const literals = stringLiterals(t)
-        if (literals) {
-          def.kind = 'enum'
-          def.options = literals
-        }
-      }
-      return def
-    })
-}
-
-function stringLiterals(t: any): string[] | null {
-  const members = t.type === 'TSUnionType' ? t.types : [t]
-  const out: string[] = []
-  for (const m of members) {
-    if (m.type === 'TSLiteralType' && m.literal.type === 'StringLiteral') out.push(m.literal.value)
-    else return null
-  }
-  return out
+  return members.map((m): PropDef => {
+    const c = classify(m.type, m.mod, ctx?.resolver, m.params)
+    const def: PropDef = { name: m.name, kind: c.kind, optional: m.optional, default: defaults[m.name] ?? null }
+    if (c.options) def.options = c.options
+    if (c.sample !== undefined) def.sample = c.sample
+    if (c.typeLabel) def.typeLabel = c.typeLabel
+    return def
+  })
 }
 
 function literalObject(obj: any): Record<string, any> {

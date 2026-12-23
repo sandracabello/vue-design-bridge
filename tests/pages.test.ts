@@ -177,19 +177,19 @@ describe('páginas del workbench servidas por el plugin', () => {
   })
 })
 
-describe('dónde se inyecta el panel automáticamente', () => {
+describe('dónde se inyecta el grabador automáticamente', () => {
   const hook = (opts: DesignBridgeOptions = {}) => {
     const plugin = designBridge(opts) as any
     plugin.configResolved({ root: process.cwd(), command: 'serve' })
     return (p?: string) => plugin.transformIndexHtml('', p === undefined ? undefined : { path: p })
   }
 
-  it('en las páginas de la app, sí', () => {
-    expect(hook()('/')).toHaveLength(2)
-    expect(hook()('/index.html')).toHaveLength(2)
+  it('en las páginas de la app, sí (solo el grabador)', () => {
+    expect(hook()('/')).toHaveLength(1)
+    expect(hook()('/index.html')).toHaveLength(1)
   })
 
-  it('ni el shell ni el lienzo del workbench llevan el panel inyectado', () => {
+  it('ni el shell ni el lienzo del workbench llevan nada inyectado', () => {
     expect(hook()(SHELL_PATH)).toBeUndefined()
     expect(hook()(RENDER_PATH)).toBeUndefined()
   })

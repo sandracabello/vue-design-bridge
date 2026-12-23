@@ -3,13 +3,19 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { api } from '../api'
 import type { WorkbenchFile } from '../../server/files'
 import type { DesignState } from '../../server/states'
-import { sel, setTarget, type Frame } from '../selection'
 import { groupFiles } from './tree'
-import { PRESETS, SIDEBAR_WIDTH, fitFrame, isPresetId, reserved, type PresetId } from './layout'
+import { INSPECTOR_INSET, INSPECTOR_WIDTH, PRESETS, RAIL_WIDTH, SIDEBAR_WIDTH, fitFrame, isPresetId, type PresetId } from './layout'
 import { sampleProps, type PropValue, type PropValues } from './samples'
 import { filesOnScreen, normalizePath, type OnScreen } from './onscreen'
-import NewFile, { type Created } from './NewFile.vue'
-import { viewInstruction } from './newfile'
+import VariantGrid from './VariantGrid.vue'
+import PropsMatrix from './PropsMatrix.vue'
+import StateMessage from './StateMessage.vue'
+import { autoVariants, stateVariants } from './variants'
+import { matrixAxes, pickAxes } from './matrix'
+import '@fontsource-variable/manrope'
+import '@fontsource/jetbrains-mono/400.css'
+import '@fontsource/jetbrains-mono/500.css'
+import './workbench.css'
 import { fileHash, liveHash, readHash } from './hash'
 import type { Fixtures, RecordedMessage } from '../../shared/http'
 
@@ -119,44 +125,6 @@ function sendProps() {
   frame.value?.contentWindow?.postMessage({ type: 'dsb:props', props: { ...values.value }, slot: slotText.value }, location.origin)
 }
 watch([values, slotText], sendProps, { deep: true })
-
-// ---------- Crear un componente o una vista nuevos ----------
-
-const newFile = ref<InstanceType<typeof NewFile> | null>(null)
-const notice = ref<{ text: string; prompt?: string } | null>(null)
-const copied = ref(false)
-
-async function reloadFiles() {
-  files.value = (await api.files()).files
-}
-
-/** Tras crear: si se insertó en una página ya abierta, se queda ahí (Vite la recarga); si no, se abre suelto */
-async function onCreated(c: Created) {
-  await reloadFiles()
-  copied.value = false
-  const isView = c.kind === 'view'
-  notice.value = {
-    text: c.insertedIn
-      ? `${c.label}. Se puede deshacer con ⌘Z.`
-      : `Creado ${c.file}.${isView ? ' Todavía no sale en la app: hay que conectarlo a una ruta.' : ''} Se puede deshacer con ⌘Z.`,
-    prompt: isView ? viewInstruction(c.file, c.name) : undefined,
-  }
-  if (c.insertedIn) return
-  const f = files.value.find((x) => x.file === c.file)
-  if (f) {
-    setMode('files')
-    open(f)
-  }
-}
-
-async function copyPrompt() {
-  try {
-    await navigator.clipboard.writeText(notice.value?.prompt ?? '')
-    copied.value = true
-  } catch {
-    /* sin permiso para el portapapeles: la instrucción sigue en pantalla para copiarla a mano */
-  }
-}
 
 /** Abrir un fichero del árbol: si se estaba en vivo, se pasa al modo ficheros para verlo suelto */
 function openFile(f: WorkbenchFile) {
@@ -286,6 +254,41 @@ async function discardSaved() {
   recordMsg.value = 'Grabaciones guardadas descartadas.'
 }
 
+// ---------- Tema de la interfaz ----------
+// Solo cambia la interfaz del workbench: los previews (iframes) son la app del proyecto y no se tocan.
+
+type ThemeChoice = 'system' | 'light' | 'dark'
+const THEME_ORDER: ThemeChoice[] = ['system', 'light', 'dark']
+const THEME_LABELS: Record<ThemeChoice, string> = { system: 'Sistema', light: 'Claro', dark: 'Oscuro' }
+const THEME_KEY = 'dsb:theme'
+
+function readTheme(): ThemeChoice {
+  try {
+    const v = localStorage.getItem(THEME_KEY)
+    if (v === 'system' || v === 'light' || v === 'dark') return v
+  } catch {
+    /* sin almacenamiento: se sigue al sistema */
+  }
+  return 'system'
+}
+const themeChoice = ref<ThemeChoice>(readTheme())
+const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
+const systemDark = ref(!!media?.matches)
+const onSystemTheme = (e: MediaQueryListEvent) => {
+  systemDark.value = e.matches
+}
+media?.addEventListener('change', onSystemTheme)
+const theme = computed<'light' | 'dark'>(() => (themeChoice.value === 'system' ? (systemDark.value ? 'dark' : 'light') : themeChoice.value))
+
+function cycleTheme() {
+  themeChoice.value = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice.value) + 1) % THEME_ORDER.length]
+  try {
+    localStorage.setItem(THEME_KEY, themeChoice.value)
+  } catch {
+    /* no pasa nada: la elección solo dura esta sesión */
+  }
+}
+
 // ---------- Ancho del lienzo ----------
 
 const PRESET_KEY = 'dsb:preset'
@@ -310,6 +313,76 @@ function choosePreset(id: PresetId) {
   }
 }
 
+// ---------- Disposición: un componente o todas sus variantes ----------
+
+type Arrangement = 'single' | 'grid' | 'matrix'
+const ARRANGEMENTS: { id: Arrangement; label: string }[] = [
+  { id: 'single', label: 'Individual' },
+  { id: 'grid', label: 'Rejilla' },
+  { id: 'matrix', label: 'Matriz' },
+]
+const ARRANGEMENT_KEY = 'dsb:arrangement'
+function readArrangement(): Arrangement {
+  try {
+    const v = localStorage.getItem(ARRANGEMENT_KEY)
+    if (v === 'single' || v === 'grid' || v === 'matrix') return v
+  } catch {
+    /* sin almacenamiento: se usa el valor por defecto */
+  }
+  return 'single'
+}
+const arrangement = ref<Arrangement>(readArrangement())
+
+function chooseArrangement(a: Arrangement) {
+  arrangement.value = a
+  try {
+    localStorage.setItem(ARRANGEMENT_KEY, a)
+  } catch {
+    /* no pasa nada: la elección solo dura esta sesión */
+  }
+}
+
+// Matriz de props: dos ejes (filas y columnas) elegidos entre las props con valores finitos
+const axes = computed(() => matrixAxes(current.value?.props ?? []))
+const rowsName = ref('')
+const colsName = ref('')
+const pair = computed(() => pickAxes(axes.value, { rows: rowsName.value, cols: colsName.value }))
+
+/** Si el componente no tiene dos ejes, la matriz no existe: se ve como «Individual» */
+const arrangements = computed(() => ARRANGEMENTS.filter((a) => a.id !== 'matrix' || axes.value.length >= 2))
+const shownArrangement = computed<Arrangement>(() => (arrangement.value === 'matrix' && !pair.value ? 'single' : arrangement.value))
+
+/** Cambiar de fichero o intercambiar ejes: las elecciones de otro componente no valen en este */
+watch(current, () => {
+  rowsName.value = ''
+  colsName.value = ''
+})
+
+/** Con los dos ejes ya resueltos, intercambia filas y columnas */
+function swapAxes() {
+  if (!pair.value) return
+  rowsName.value = pair.value.cols.name
+  colsName.value = pair.value.rows.name
+}
+
+/** La rejilla y la matriz solo existen con un componente abierto en el modo ficheros */
+const gridOn = computed(() => mode.value === 'files' && shownArrangement.value === 'grid' && !!current.value)
+const matrixOn = computed(() => mode.value === 'files' && shownArrangement.value === 'matrix' && !!current.value)
+/** Cualquier disposición que sustituye al iframe individual */
+const multi = computed(() => gridOn.value || matrixOn.value)
+/** Primero las automáticas (de las props) y después las manuales (los estados guardados) */
+const variants = computed(() => [...autoVariants(current.value?.props ?? []), ...stateVariants(fileStates.value)])
+/** Sirve para volver a montar la rejilla entera al pulsar «Recargar» */
+const gridKey = ref(0)
+
+/** El inspector (props, estados, ejes, grabación) solo existe cuando hay algo que ajustar: en la rejilla no */
+const inspectorOn = computed(() => mode.value === 'live' || (mode.value === 'files' && !!current.value && !gridOn.value))
+/** El lienzo deja libre la barra de iconos, el árbol y, si está, el inspector */
+const mainStyle = computed(() => ({
+  paddingLeft: `${RAIL_WIDTH + SIDEBAR_WIDTH}px`,
+  paddingRight: inspectorOn.value ? `${INSPECTOR_WIDTH + INSPECTOR_INSET * 2}px` : '0px',
+}))
+
 // ---------- Lienzo ----------
 
 const stage = ref<HTMLElement | null>(null)
@@ -317,45 +390,73 @@ const frame = ref<HTMLIFrameElement | null>(null)
 const avail = ref({ width: 0, height: 0 })
 const fit = computed(() => fitFrame(avail.value, preset.value))
 
-/** Espacio que el panel le quita al lienzo (solo cuando está abierto) */
-const gutter = computed(() => reserved(sel.open, sel.outline))
-
 const src = computed(() => {
   if (mode.value === 'live') return liveSrc.value
   const f = current.value
   return f ? `/__design-bridge/render?file=${encodeURIComponent(f.file)}&module=${encodeURIComponent(f.url)}` : ''
 })
 
-/** Dónde se pinta el iframe en la ventana y a qué escala: el panel lo usa para colocar sus recuadros */
-function frameBox(): Frame {
-  const el = frame.value
-  if (!el) return { top: 0, left: 0, scale: 1 }
-  const r = el.getBoundingClientRect()
-  return { top: r.top, left: r.left, scale: el.offsetWidth ? r.width / el.offsetWidth : 1 }
-}
-
-/** Cada vez que el iframe carga un documento (otro fichero, o una recarga completa) el panel pasa a verlo */
+/** Cada vez que el iframe carga un documento (otro fichero, o una recarga completa) se le envían las props o se vigila */
 function onLoad() {
   const doc = frame.value?.contentDocument
   if (!doc) return
-  setTarget({ document: doc, frame: frameBox })
   if (mode.value === 'live') {
     watchDocument(doc)
     syncLocation()
   } else sendProps()
-  if (sel.open && !sel.el) sel.picking = true
 }
 
 function reload() {
+  if (multi.value) {
+    gridKey.value++
+    return
+  }
   frame.value?.contentWindow?.location.reload()
 }
 
 let observer: ResizeObserver | undefined
 
+/** Lee los ficheros y los estados guardados. Sirve para la carga inicial y para «Reintentar». */
+async function loadAll() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const [list, saved] = await Promise.all([api.files(), api.states().catch(() => ({ states: {} }))])
+    files.value = list.files
+    allStates.value = saved.states
+    const wanted = fromHash()
+    const match = wanted && files.value.find((f) => f.file === wanted)
+    if (match && !current.value) select(match)
+  } catch (e) {
+    loadError.value = (e as Error).message
+  } finally {
+    loading.value = false
+  }
+}
+
+// ---------- Buscador: `/` o ⌘K lo enfocan, Esc lo limpia ----------
+
+const searchInput = ref<HTMLInputElement | null>(null)
+
+/** No se roba el foco ni la tecla si ya se está escribiendo en algún campo */
+function typingInField(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+}
+function onShortcut(e: KeyboardEvent) {
+  const cmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'
+  if (!cmdK && (e.key !== '/' || typingInField(e) || e.metaKey || e.ctrlKey || e.altKey)) return
+  e.preventDefault()
+  searchInput.value?.focus()
+  searchInput.value?.select()
+}
+function onSearchEscape() {
+  if (query.value) query.value = ''
+  else searchInput.value?.blur()
+}
+
 onMounted(async () => {
-  // El workbench nace con el panel abierto y listo para elegir un elemento
-  sel.open = true
-  sel.outline = false
+  window.addEventListener('keydown', onShortcut)
 
   observer = new ResizeObserver(([entry]) => {
     avail.value = { width: Math.floor(entry.contentRect.width), height: Math.floor(entry.contentRect.height) }
@@ -366,18 +467,7 @@ onMounted(async () => {
   void api.config().then((c) => (appUrl.value = c.app)).catch(() => {})
   void api.fixtures().then((r) => (savedCount.value = Object.keys(r.fixtures).length)).catch(() => {})
 
-  try {
-    const [list, saved] = await Promise.all([api.files(), api.states().catch(() => ({ states: {} }))])
-    files.value = list.files
-    allStates.value = saved.states
-    const wanted = fromHash()
-    const match = wanted && files.value.find((f) => f.file === wanted)
-    if (match) select(match)
-  } catch (e) {
-    loadError.value = (e as Error).message
-  } finally {
-    loading.value = false
-  }
+  await loadAll()
 })
 
 onBeforeUnmount(() => {
@@ -386,33 +476,41 @@ onBeforeUnmount(() => {
   window.clearInterval(poll)
   window.clearTimeout(scanTimer)
   window.removeEventListener('message', onMessage)
-  setTarget(null)
+  window.removeEventListener('keydown', onShortcut)
+  media?.removeEventListener('change', onSystemTheme)
 })
 </script>
 
 <template>
-  <div class="wb">
-    <aside class="wb-side" :style="{ width: `${SIDEBAR_WIDTH}px` }">
+  <div class="wb" :data-theme="theme">
+    <div class="wb-rail" role="toolbar" aria-label="Herramientas" aria-orientation="vertical">
+      <div class="wb-rail__group">
+        <button type="button" class="wb-rail__btn" :aria-pressed="mode === 'files'" title="Ficheros" @click="setMode('files')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+          <span class="wb-sr">Ficheros</span>
+        </button>
+        <button type="button" class="wb-rail__btn" :aria-pressed="mode === 'live'" title="App en vivo" @click="setMode('live')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
+          <span class="wb-sr">App en vivo</span>
+        </button>
+      </div>
+      <div class="wb-rail__group">
+        <button type="button" class="wb-rail__btn" :title="`Tema: ${THEME_LABELS[themeChoice]}. Pulsa para cambiar.`" @click="cycleTheme">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" class="wb-rail__fill" /></svg>
+          <span class="wb-sr">Tema: {{ THEME_LABELS[themeChoice] }}. Pulsa para cambiar.</span>
+        </button>
+      </div>
+    </div>
+
+    <aside class="wb-side" :style="{ left: `${RAIL_WIDTH}px`, width: `${SIDEBAR_WIDTH}px` }">
       <header class="wb-side__head">
-        <div class="wb-side__top">
-          <h1 class="wb-sr">Design Bridge</h1>
-          <button type="button" class="wb-btn" @click="newFile?.open('component')">+ Nuevo</button>
-        </div>
+        <h1 class="wb-side__title">Design Bridge</h1>
         <p class="wb-sub">{{ files.length }} {{ files.length === 1 ? 'fichero' : 'ficheros' }} .vue</p>
-        <fieldset class="wb-modes">
-          <legend class="wb-sr">Modo</legend>
-          <label class="wb-mode">
-            <input type="radio" name="dsb-mode" value="files" :checked="mode === 'files'" @change="setMode('files')" />
-            <span>Ficheros</span>
-          </label>
-          <label class="wb-mode">
-            <input type="radio" name="dsb-mode" value="live" :checked="mode === 'live'" @change="setMode('live')" />
-            <span>App en vivo</span>
-          </label>
-        </fieldset>
         <label class="wb-search">
           <span class="wb-sr">Buscar fichero</span>
-          <input v-model="query" type="search" placeholder="Buscar…" autocomplete="off" />
+          <svg class="wb-search__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+          <input ref="searchInput" v-model="query" type="search" placeholder="Buscar componente o vista…" autocomplete="off" @keydown.esc.prevent="onSearchEscape" />
+          <kbd class="wb-search__kbd" aria-hidden="true">/</kbd>
         </label>
       </header>
 
@@ -436,10 +534,20 @@ onBeforeUnmount(() => {
         </section>
         </template>
         <h2 v-if="mode === 'live'" class="wb-all-title">Todos los ficheros</h2>
-        <p v-if="loading" class="wb-note">Cargando ficheros…</p>
-        <p v-else-if="loadError" class="wb-note wb-note--error" role="alert">No se han podido leer los ficheros: {{ loadError }}</p>
-        <p v-else-if="files.length === 0" class="wb-note">No hay ficheros .vue en las carpetas editables. Revisa la opción <code>include</code> del plugin.</p>
-        <p v-else-if="shownCount === 0" class="wb-note">Ningún fichero coincide con «{{ query }}».</p>
+        <div v-if="loading" class="wb-skeleton" role="status" aria-label="Cargando ficheros" aria-busy="true">
+          <span v-for="n in 7" :key="n" class="wb-skeleton__row" :style="{ width: `${[72, 58, 84, 66, 78, 52, 70][n - 1]}%` }" aria-hidden="true" />
+        </div>
+        <StateMessage v-else-if="loadError" icon="alert" tone="danger" role="alert" title="No se han podido leer los ficheros">
+          {{ loadError }}
+          <template #actions><button type="button" class="wb-btn wb-btn--outline" @click="loadAll">Reintentar</button></template>
+        </StateMessage>
+        <StateMessage v-else-if="files.length === 0" icon="folder" title="No hay ficheros .vue">
+          No hay ninguno en las carpetas incluidas. Revisa la opción <code>include</code> del plugin.
+        </StateMessage>
+        <StateMessage v-else-if="shownCount === 0" icon="search" title="Sin resultados">
+          Ningún fichero coincide con «{{ query }}».
+          <template #actions><button type="button" class="wb-btn wb-btn--outline" @click="query = ''">Borrar búsqueda</button></template>
+        </StateMessage>
 
         <section v-for="s in sections" :key="s.kind" class="wb-section" :aria-labelledby="`wb-h-${s.kind}`">
           <h2 :id="`wb-h-${s.kind}`" class="wb-section__title">{{ s.title }} <span class="wb-count">{{ s.count }}</span></h2>
@@ -464,7 +572,7 @@ onBeforeUnmount(() => {
       </nav>
     </aside>
 
-    <main class="wb-main" :style="{ paddingLeft: `${SIDEBAR_WIDTH + gutter.left}px`, paddingRight: `${gutter.right}px` }">
+    <main class="wb-main" :style="mainStyle">
       <div class="wb-bar">
         <form v-if="mode === 'live'" class="wb-url" @submit.prevent="go">
           <button type="button" class="wb-btn wb-btn--icon" aria-label="Atrás" title="Atrás" @click="back">←</button>
@@ -479,7 +587,15 @@ onBeforeUnmount(() => {
           <h2 v-else class="wb-bar__name wb-bar__name--empty">Sin fichero</h2>
         </div>
 
-        <fieldset class="wb-presets">
+        <fieldset v-if="mode === 'files' && current" class="wb-presets">
+          <legend class="wb-sr">Disposición</legend>
+          <label v-for="a in arrangements" :key="a.id" class="wb-preset">
+            <input type="radio" name="dsb-arrangement" :value="a.id" :checked="shownArrangement === a.id" @change="chooseArrangement(a.id)" />
+            <span>{{ a.label }}</span>
+          </label>
+        </fieldset>
+
+        <fieldset v-if="!multi" class="wb-presets">
           <legend class="wb-sr">Ancho del lienzo</legend>
           <label v-for="p in PRESETS" :key="p.id" class="wb-preset">
             <input type="radio" name="dsb-preset" :value="p.id" :checked="presetId === p.id" @change="choosePreset(p.id)" />
@@ -487,20 +603,39 @@ onBeforeUnmount(() => {
           </label>
         </fieldset>
 
-        <p class="wb-size" aria-live="polite">
+        <p v-if="!multi" class="wb-size" aria-live="polite">
           {{ Math.round(fit.width) }} px<template v-if="fit.scale < 1"> · {{ Math.round(fit.scale * 100) }} %</template>
         </p>
         <button type="button" class="wb-btn" :disabled="!showFrame" @click="reload">Recargar</button>
       </div>
       <p v-if="liveError && mode === 'live'" class="wb-live__error" role="alert">{{ liveError }}</p>
 
-      <p v-if="notice" class="wb-notice" role="status">
-        <span>{{ notice.text }}</span>
-        <button v-if="notice.prompt" type="button" class="wb-btn" @click="copyPrompt">{{ copied ? 'Copiada' : 'Copiar instrucción para el agente' }}</button>
-        <button type="button" class="wb-btn wb-btn--icon" aria-label="Cerrar aviso" @click="notice = null">×</button>
-      </p>
+      <div ref="stage" class="wb-stage">
+        <PropsMatrix v-if="matrixOn && pair && current" :key="`${current.file}:${pair.rows.name}:${pair.cols.name}:${gridKey}`" :file="current" :defs="current.props" :rows="pair.rows" :cols="pair.cols" slot-text="Texto de ejemplo" />
+        <VariantGrid v-else-if="gridOn && current" :key="`${current.file}:${gridKey}`" :file="current" :variants="variants" slot-text="Texto de ejemplo" />
+        <div v-else-if="showFrame" class="wb-frame" :style="{ width: `${fit.width * fit.scale}px`, height: `${avail.height}px` }">
+          <iframe
+            ref="frame"
+            :key="mode"
+            class="wb-iframe"
+            :name="mode === 'live' ? 'dsb-live' : 'dsb-canvas'"
+            :src="src"
+            :title="mode === 'live' ? 'App en vivo' : `Vista previa de ${current?.name}`"
+            :style="{ width: `${fit.width}px`, height: `${fit.height}px`, transform: `scale(${fit.scale})` }"
+            @load="onLoad"
+          />
+        </div>
+        <div v-else class="wb-empty">
+          <StateMessage icon="component" tone="accent" title="Elige un componente o una vista">
+            Se renderiza solo, a su ancho real, y sus variantes salen de las props. Busca con <kbd>/</kbd> o con <kbd>⌘K</kbd>.
+          </StateMessage>
+        </div>
+      </div>
+    </main>
 
-      <section v-if="mode === 'live'" class="wb-record" aria-label="Grabación de respuestas HTTP">
+    <aside v-if="inspectorOn" class="wb-inspector" aria-label="Inspector">
+      <section v-if="mode === 'live'" class="wb-insp__section wb-record" aria-labelledby="wb-h-record">
+        <h2 id="wb-h-record" class="wb-insp__title">Grabación HTTP</h2>
         <p class="wb-record__text">
           <strong>{{ recordedCount }}</strong> {{ recordedCount === 1 ? 'respuesta' : 'respuestas' }} de la app sin guardar ·
           <strong>{{ savedCount }}</strong> guardadas
@@ -511,7 +646,28 @@ onBeforeUnmount(() => {
         <p v-if="recordMsg" class="wb-record__msg" role="status">{{ recordMsg }}</p>
       </section>
 
-      <section v-if="mode === 'files' && current" class="wb-props" aria-label="Props de previsualización">
+      <section v-if="matrixOn && pair" class="wb-insp__section wb-props" aria-labelledby="wb-h-axes">
+        <h2 id="wb-h-axes" class="wb-insp__title">Ejes de la matriz</h2>
+        <div class="wb-props__fields">
+          <label class="wb-field">
+            <span>Filas</span>
+            <select :value="pair.rows.name" @change="rowsName = ($event.target as HTMLSelectElement).value">
+              <option v-for="a in axes" :key="a.name" :value="a.name" :disabled="a.name === pair.cols.name">{{ a.name }}</option>
+            </select>
+          </label>
+          <label class="wb-field">
+            <span>Columnas</span>
+            <select :value="pair.cols.name" @change="colsName = ($event.target as HTMLSelectElement).value">
+              <option v-for="a in axes" :key="a.name" :value="a.name" :disabled="a.name === pair.rows.name">{{ a.name }}</option>
+            </select>
+          </label>
+          <button type="button" class="wb-btn" @click="swapAxes">Intercambiar</button>
+        </div>
+        <p class="wb-props__hint">Se cruzan solo estas dos props; el resto toma su valor de ejemplo. Los números usan unas muestras (0, 1, 2, 5, 10), no todos los valores posibles.</p>
+      </section>
+
+      <section v-if="mode === 'files' && current && !multi" class="wb-insp__section wb-props" aria-labelledby="wb-h-props">
+        <h2 id="wb-h-props" class="wb-insp__title">Props <span class="wb-count">{{ controls.length }}</span></h2>
         <div class="wb-props__fields">
           <template v-for="p in controls" :key="p.name">
             <label v-if="p.kind === 'enum'" class="wb-field">
@@ -539,7 +695,9 @@ onBeforeUnmount(() => {
             <input v-model="slotText" type="text" placeholder="texto del slot" />
           </label>
         </div>
+        <p v-if="controls.length === 0" class="wb-props__hint">Este componente no declara props tipadas con <code>defineProps&lt;{…}&gt;()</code>, así que solo se puede probar su contenido.</p>
 
+        <h2 class="wb-insp__title wb-insp__title--sub">Estados <span class="wb-count">{{ fileStates.length }}</span></h2>
         <div class="wb-props__states">
           <label class="wb-field">
             <span>Estado</span>
@@ -560,147 +718,10 @@ onBeforeUnmount(() => {
             <button type="button" class="wb-btn" @click="resetValues(); stateName = ''">Restablecer</button>
           </template>
         </div>
+        <p v-if="!fileStates.length && !naming" class="wb-props__hint">Aún no hay estados guardados. Ajusta las props y pulsa «Guardar estado»: saldrán también en la rejilla.</p>
         <p v-if="stateError" class="wb-props__error" role="alert">{{ stateError }}</p>
         <p class="wb-props__hint">Solo previsualización: estos valores no se escriben en ningún fichero.</p>
       </section>
-
-      <div ref="stage" class="wb-stage">
-        <div v-if="showFrame" class="wb-frame" :style="{ width: `${fit.width * fit.scale}px`, height: `${avail.height}px` }">
-          <iframe
-            ref="frame"
-            :key="mode"
-            class="wb-iframe"
-            :name="mode === 'live' ? 'dsb-live' : 'dsb-canvas'"
-            :src="src"
-            :title="mode === 'live' ? 'App en vivo' : `Vista previa de ${current?.name}`"
-            :style="{ width: `${fit.width}px`, height: `${fit.height}px`, transform: `scale(${fit.scale})` }"
-            @load="onLoad"
-          />
-        </div>
-        <div v-else class="wb-empty">
-          <p class="wb-empty__title">Elige un componente o una vista</p>
-          <p>Se renderiza solo, a su ancho real. Pulsa <kbd>S</kbd> para seleccionar un elemento y editarlo desde el panel.</p>
-        </div>
-      </div>
-    </main>
-
-    <NewFile ref="newFile" @created="onCreated" />
+    </aside>
   </div>
 </template>
-
-<style>
-:root { color-scheme: light; }
-body { margin: 0; background: #fafafa; }
-
-.wb {
-  --wb-ink: #111;
-  --wb-muted: #6b6b6b;
-  --wb-line: #e8e8e8;
-  --wb-accent: #0d99ff;
-  --wb-hover: #f3f3f3;
-  font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: var(--wb-ink);
-}
-.wb *, .wb *::before, .wb *::after { box-sizing: border-box; }
-.wb button, .wb input { font: inherit; color: inherit; }
-.wb :focus-visible { outline: 2px solid var(--wb-accent); outline-offset: 1px; }
-.wb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* ---------- Árbol ---------- */
-.wb-side {
-  position: fixed; inset: 0 auto 0 0; z-index: 10;
-  display: flex; flex-direction: column;
-  background: #fff; border-right: 1px solid var(--wb-line);
-}
-.wb-side__head { padding: 14px 14px 10px; border-bottom: 1px solid var(--wb-line); }
-.wb-sub { margin: 2px 0 10px; color: var(--wb-muted); font-size: 12px; }
-.wb-search input {
-  width: 100%; height: 30px; padding: 0 10px;
-  border: 1px solid var(--wb-line); border-radius: 6px; background: #fafafa;
-}
-.wb-tree { flex: 1; overflow-y: auto; padding: 6px 8px 16px; }
-.wb-note { margin: 12px 6px; color: var(--wb-muted); }
-.wb-note--error { color: #b4232c; }
-.wb-note code { font-size: 12px; }
-.wb-section__title {
-  display: flex; align-items: center; gap: 6px;
-  margin: 16px 6px 2px; font-size: 12px; font-weight: 500; color: var(--wb-ink);
-}
-.wb-count { font-weight: 400; color: var(--wb-muted); }
-.wb-group__title { margin: 8px 6px 2px; font-size: 12px; font-weight: 400; color: var(--wb-muted); }
-.wb-list { margin: 0; padding: 0; list-style: none; }
-.wb-file {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  width: 100%; padding: 5px 8px; border: 0; border-radius: 6px;
-  background: transparent; text-align: left; cursor: pointer;
-}
-.wb-file:hover { background: #f3f3f3; }
-.wb-file[aria-current='page'] { background: var(--wb-hover); color: var(--wb-ink); font-weight: 600; }
-.wb-file__props { flex: none; font-size: 11px; font-weight: 400; color: var(--wb-muted); }
-
-/* ---------- Lienzo ---------- */
-.wb-main { display: flex; flex-direction: column; height: 100vh; }
-.wb-bar { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 8px 16px 8px 20px; }
-.wb-bar__file { min-width: 0; margin-right: auto; }
-.wb-bar__name { margin: 0; font-size: 14px; font-weight: 650; }
-.wb-bar__name--empty { color: var(--wb-muted); font-weight: 500; }
-.wb-bar__path { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--wb-muted); }
-.wb-presets { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; }
-.wb-preset { position: relative; }
-.wb-preset input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.wb-preset span { display: block; padding: 4px 10px; border-radius: 6px; color: var(--wb-muted); }
-.wb-preset input:checked + span { background: var(--wb-hover); color: var(--wb-ink); font-weight: 500; }
-.wb-preset input:focus-visible + span { outline: 2px solid var(--wb-accent); outline-offset: 1px; }
-.wb-size { min-width: 84px; margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: var(--wb-muted); }
-.wb-btn { height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer; }
-.wb-btn:hover:not(:disabled) { background: var(--wb-hover); }
-.wb-btn:disabled { opacity: 0.5; cursor: default; }
-
-.wb-props {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 20px;
-  margin: 0 16px 10px 20px; padding: 10px 12px;
-  border: 1px solid var(--wb-line); border-radius: 8px; background: #fff;
-}
-.wb-props__fields, .wb-props__states { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
-.wb-props__states { margin-left: auto; }
-.wb-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--wb-muted); }
-.wb-field select, .wb-field input[type='text'], .wb-naming input {
-  height: 28px; min-width: 110px; padding: 0 8px;
-  border: 1px solid var(--wb-line); border-radius: 6px; background: #fafafa; color: var(--wb-ink);
-}
-.wb-field select { appearance: none; padding-right: 22px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%236b6b6b' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; }
-.wb-field--check { flex-direction: row; align-items: center; align-self: flex-end; height: 28px; gap: 6px; }
-.wb-naming { display: flex; align-items: flex-end; gap: 6px; }
-.wb-props__hint { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--wb-muted); }
-.wb-props__error { flex-basis: 100%; margin: 0; font-size: 12px; color: #b42318; }
-/* `.wb .…`: la regla general `.wb button { color: inherit }` es más específica y dejaba el texto oscuro sobre fondo oscuro */
-.wb .wb-btn--primary { background: var(--wb-ink); border-color: var(--wb-ink); color: #fff; }
-/* Deshabilitado con colores propios y no con opacity: el texto blanco sobre un gris a medias no se leía */
-.wb .wb-btn--primary:disabled { background: #ececec; border-color: #ececec; color: #6b6b6b; opacity: 1; }
-
-.wb-modes { display: flex; gap: 2px; margin: 0 0 10px; padding: 0; border: 0; }
-.wb-mode { position: relative; flex: 1; }
-.wb-mode input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.wb-mode span { display: block; padding: 4px 8px; border-radius: 6px; text-align: center; color: var(--wb-muted); }
-.wb-mode input:checked + span { background: var(--wb-hover); color: var(--wb-ink); font-weight: 500; }
-.wb-mode input:focus-visible + span { outline: 2px solid var(--wb-accent); outline-offset: 1px; }
-.wb-file:disabled { opacity: 0.55; cursor: default; }
-.wb-side__top { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.wb-all-title { margin: 18px 6px 0; padding-top: 12px; border-top: 1px solid var(--wb-line); font-size: 12px; font-weight: 500; }
-.wb-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 10px 20px; padding: 8px 12px; border: 1px solid var(--wb-line); border-radius: 8px; background: #fff; color: var(--wb-ink); }
-.wb-notice span { margin-right: auto; }
-.wb-url { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; }
-.wb-url input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--wb-line); border-radius: 6px; background: #fff; font-family: ui-monospace, monospace; font-size: 12px; }
-.wb-btn--icon { width: 30px; padding: 0; }
-.wb-live__error { margin: 0 16px 6px 20px; font-size: 12px; color: #b42318; }
-.wb-record { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 10px 20px; padding: 8px 12px; border: 1px solid var(--wb-line); border-radius: 8px; background: #fff; }
-.wb-record__text { margin: 0 auto 0 0; }
-.wb-record__msg { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--wb-muted); }
-
-.wb-stage { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: flex-start; padding: 0 0 16px; }
-.wb-frame { overflow: hidden; border: 1px solid var(--wb-line); border-radius: 8px; background: #fff; }
-.wb-iframe { display: block; border: 0; background: #fff; transform-origin: 0 0; }
-.wb-empty { align-self: center; max-width: 360px; margin: 0 auto; text-align: center; color: var(--wb-muted); }
-.wb-empty__title { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--wb-ink); }
-.wb-empty kbd { padding: 0 5px; border: 1px solid var(--wb-line); border-radius: 4px; background: #fff; font: inherit; font-size: 12px; }
-</style>

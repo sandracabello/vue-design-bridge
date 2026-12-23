@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PRESETS, fitFrame, isPresetId, reserved, OUTLINE_RESERVE, PANEL_RESERVE } from '../design-bridge/client/workbench/layout'
+import { PRESETS, fitFrame, isPresetId } from '../design-bridge/client/workbench/layout'
 import { commonFolder, groupFiles } from '../design-bridge/client/workbench/tree'
 import type { WorkbenchFile } from '../design-bridge/server/files'
 
@@ -45,17 +45,6 @@ describe('presets', () => {
     expect(isPresetId('tablet')).toBe(true)
     expect(isPresetId('4k')).toBe(false)
     expect(isPresetId(null)).toBe(false)
-  })
-})
-
-describe('reserved', () => {
-  it('con el panel cerrado no se reserva nada', () => {
-    expect(reserved(false, true)).toEqual({ left: 0, right: 0 })
-  })
-
-  it('con el panel abierto se reserva su lado, y el del esquema solo si está visible', () => {
-    expect(reserved(true, false)).toEqual({ left: 0, right: PANEL_RESERVE })
-    expect(reserved(true, true)).toEqual({ left: OUTLINE_RESERVE, right: PANEL_RESERVE })
   })
 })
 

@@ -6,19 +6,12 @@ import { EventEmitter } from 'node:events'
 import designBridge, { type DesignBridgeOptions } from '../design-bridge/server/plugin'
 
 /**
- * Inyección del panel (`entry`), raíz del proyecto (`root`) y control de orígenes (`cors`).
- * Igual que plugin.test.ts: se monta el plugin sobre una carpeta temporal y se le hacen
- * peticiones simuladas, sin arrancar Vite.
+ * Inyección del grabador (`entry`), raíz del proyecto (`root`) y control de orígenes (`cors`).
+ * Se monta el plugin sobre una carpeta temporal y se le hacen peticiones simuladas, sin arrancar Vite.
  */
 
-const SPEC = {
-  name: 'AppBadge',
-  dir: 'src/components',
-  tag: 'span',
-  slot: true,
-  classes: ['inline-flex', 'px-2'],
-  props: [],
-}
+const STATE = { file: 'src/Host.vue', state: { name: 'Con texto', props: { label: 'Hola' } } }
+const STATES_FILE = '.design-bridge/states.json'
 
 let root: string
 const file = (rel: string) => path.join(root, rel)
@@ -61,16 +54,12 @@ function setup(opts: DesignBridgeOptions = {}, viteRoot = root, command: 'serve'
   return { plugin, call }
 }
 
-describe('inyección del panel sin `entry` (Vite sirve el HTML)', () => {
-  it('añade un script al body que carga el panel', () => {
+describe('inyección del grabador sin `entry` (Vite sirve el HTML)', () => {
+  it('solo añade el grabador: ya no se inyecta ningún panel', () => {
     const { plugin } = setup()
     const tags = plugin.transformIndexHtml()
-    expect(tags).toHaveLength(2)
-    const panel = tags.find((t: any) => t.injectTo === 'body')
-    expect(panel.tag).toBe('script')
-    expect(panel.children).toContain('mountDesignBridge')
-    expect(panel.children).toContain('/@fs/')
-    expect(panel.children).toContain('client/mount.ts')
+    expect(tags).toHaveLength(1)
+    expect(JSON.stringify(tags)).not.toContain('mountDesignBridge')
   })
 
   it('pone el grabador de respuestas HTTP lo primero del <head>, como módulo con src', () => {
@@ -87,7 +76,7 @@ describe('inyección del panel sin `entry` (Vite sirve el HTML)', () => {
   })
 })
 
-describe('inyección del panel con `entry` (un backend sirve el HTML)', () => {
+describe('inyección del grabador con `entry` (un backend sirve el HTML)', () => {
   const ENTRY = 'src/entry.ts'
 
   it('no añade nada al HTML: lo hace el módulo de entrada', () => {
@@ -95,17 +84,17 @@ describe('inyección del panel con `entry` (un backend sirve el HTML)', () => {
     expect(plugin.transformIndexHtml()).toBeUndefined()
   })
 
-  it('añade la carga del panel al final del módulo de entrada, sin tocar el código original', () => {
+  it('añade la carga del grabador al final del módulo de entrada, sin tocar el código original', () => {
     const { plugin } = setup({ entry: ENTRY })
     const r = plugin.transform("import './app'\n", file(ENTRY))
     expect(r.code.startsWith("import './app'\n")).toBe(true)
-    expect(r.code).toContain('mountDesignBridge')
     expect(r.code).toContain('client/recorder.ts')
+    expect(r.code).not.toContain('mountDesignBridge')
   })
 
   it('reconoce la entrada aunque se escriba con `./` o llegue con query', () => {
     const { plugin } = setup({ entry: `./${ENTRY}` })
-    expect(plugin.transform('x', `${file(ENTRY)}?t=123`)?.code).toContain('mountDesignBridge')
+    expect(plugin.transform('x', `${file(ENTRY)}?t=123`)?.code).toContain('client/recorder.ts')
   })
 
   it('no toca el resto de módulos', () => {
@@ -134,17 +123,16 @@ describe('`root`: Vite vive en una subcarpeta', () => {
     fs.mkdirSync(file('app/frontend'), { recursive: true })
     return file('app/frontend')
   }
+  const names = (r: { json: any }) => r.json.files.map((f: any) => f.file)
 
   it('sin `root`, los ficheros se buscan desde la raíz de Vite y no se encuentran', async () => {
     const { call } = setup({}, sub())
-    expect((await call('GET', '/__dsb/tokens')).status).toBe(500)
+    expect(names(await call('GET', '/__dsb/files'))).toEqual([])
   })
 
   it('con `root`, se resuelven contra la raíz del proyecto', async () => {
     const { call } = setup({ root: '../..' }, sub())
-    const r = await call('GET', '/__dsb/token-model')
-    expect(r.status).toBe(200)
-    expect(r.json.file).toBe('src/style.css')
+    expect(names(await call('GET', '/__dsb/files'))).toEqual(['src/Host.vue'])
   })
 
   it('con `root`, los .vue del proyecto se anotan con su ruta relativa a esa raíz', () => {
@@ -155,29 +143,29 @@ describe('`root`: Vite vive en una subcarpeta', () => {
 
   it('acepta una raíz absoluta', async () => {
     const { call } = setup({ root }, sub())
-    expect((await call('GET', '/__dsb/tokens')).status).toBe(200)
+    expect(names(await call('GET', '/__dsb/files'))).toEqual(['src/Host.vue'])
   })
 })
 
-describe('`cors`: quién puede usar la API del panel', () => {
+describe('`cors`: quién puede usar la API del workbench', () => {
   const FOREIGN = 'http://localhost:3000'
 
   it('sin cabecera Origin (misma página, o una herramienta como curl) funciona sin cabeceras CORS', async () => {
     const { call } = setup()
-    const r = await call('GET', '/__dsb/tokens')
+    const r = await call('GET', '/__dsb/config')
     expect(r.status).toBe(200)
     expect(r.headers['access-control-allow-origin']).toBeUndefined()
   })
 
   it('el propio servidor de Vite siempre puede usarla', async () => {
     const { call } = setup()
-    const r = await call('GET', '/__dsb/tokens', { origin: 'http://localhost:5173' })
+    const r = await call('GET', '/__dsb/config', { origin: 'http://localhost:5173' })
     expect(r.status).toBe(200)
   })
 
   it('un origen ajeno recibe 403 por defecto', async () => {
     const { call } = setup()
-    const r = await call('GET', '/__dsb/tokens', { origin: FOREIGN })
+    const r = await call('GET', '/__dsb/config', { origin: FOREIGN })
     expect(r.status).toBe(403)
     expect(r.json.reason).toContain(FOREIGN)
     expect(r.headers['access-control-allow-origin']).toBeUndefined()
@@ -185,14 +173,14 @@ describe('`cors`: quién puede usar la API del panel', () => {
 
   it('un origen ajeno no puede escribir en el proyecto', async () => {
     const { call } = setup()
-    const r = await call('POST', '/__dsb/create-component', { origin: FOREIGN, 'content-type': 'application/json' }, { spec: SPEC })
+    const r = await call('POST', '/__dsb/state', { origin: FOREIGN, 'content-type': 'application/json' }, STATE)
     expect(r.status).toBe(403)
-    expect(fs.existsSync(file('src/components/AppBadge.vue'))).toBe(false)
+    expect(fs.existsSync(file(STATES_FILE))).toBe(false)
   })
 
   it('un origen de la lista funciona y recibe las cabeceras CORS', async () => {
     const { call } = setup({ cors: [FOREIGN] })
-    const r = await call('GET', '/__dsb/tokens', { origin: FOREIGN })
+    const r = await call('GET', '/__dsb/config', { origin: FOREIGN })
     expect(r.status).toBe(200)
     expect(r.headers['access-control-allow-origin']).toBe(FOREIGN)
     expect(r.headers['vary']).toBe('Origin')
@@ -200,20 +188,20 @@ describe('`cors`: quién puede usar la API del panel', () => {
 
   it('la lista no abre otros orígenes', async () => {
     const { call } = setup({ cors: [FOREIGN] })
-    expect((await call('GET', '/__dsb/tokens', { origin: 'http://localhost:4000' })).status).toBe(403)
-    expect((await call('GET', '/__dsb/tokens', { origin: 'http://evil.example' })).status).toBe(403)
+    expect((await call('GET', '/__dsb/config', { origin: 'http://localhost:4000' })).status).toBe(403)
+    expect((await call('GET', '/__dsb/config', { origin: 'http://evil.example' })).status).toBe(403)
   })
 
   it('un origen de la lista puede escribir', async () => {
     const { call } = setup({ cors: [FOREIGN] })
-    const r = await call('POST', '/__dsb/create-component', { origin: FOREIGN }, { spec: SPEC })
+    const r = await call('POST', '/__dsb/state', { origin: FOREIGN }, STATE)
     expect(r.status).toBe(200)
-    expect(fs.existsSync(file('src/components/AppBadge.vue'))).toBe(true)
+    expect(fs.existsSync(file(STATES_FILE))).toBe(true)
   })
 
   it('el preflight de un origen de la lista se responde con 204 y los métodos permitidos', async () => {
     const { call } = setup({ cors: [FOREIGN] })
-    const r = await call('OPTIONS', '/__dsb/prop', { origin: FOREIGN })
+    const r = await call('OPTIONS', '/__dsb/state', { origin: FOREIGN })
     expect(r.status).toBe(204)
     expect(r.headers['access-control-allow-methods']).toContain('POST')
     expect(r.headers['access-control-allow-headers']).toContain('Content-Type')
@@ -221,6 +209,6 @@ describe('`cors`: quién puede usar la API del panel', () => {
 
   it('el preflight de un origen ajeno se rechaza', async () => {
     const { call } = setup()
-    expect((await call('OPTIONS', '/__dsb/prop', { origin: FOREIGN })).status).toBe(403)
+    expect((await call('OPTIONS', '/__dsb/state', { origin: FOREIGN })).status).toBe(403)
   })
 })

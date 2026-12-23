@@ -285,11 +285,12 @@ describe('el proxy con un backend de verdad detrás', () => {
   const before = () => backend.seen.length
 
   describe('páginas HTML', () => {
-    it('las pasa por el proxy con el grabador al principio del <head> y el panel al final del <body>', async () => {
+    it('las pasa por el proxy con el grabador al principio del <head> y nada más', async () => {
       const r = await call(port, { path: '/', headers: HTML })
       expect(r.status).toBe(200)
       expect(r.body).toMatch(/<head><script type="module" src="\/@fs\/[^"]*client\/recorder\.ts"><\/script>/)
-      expect(r.body).toMatch(/<script type="module" src="\/@fs\/[^"]*client\/auto\.ts"><\/script><\/body>/)
+      expect(r.body).not.toContain('auto.ts')
+      expect(r.body.match(/<script type="module"/g)).toHaveLength(1)
     })
 
     it('las URLs absolutas al backend pasan a relativas, y los acentos sobreviven', async () => {
@@ -457,7 +458,7 @@ describe('el proxy con un backend de verdad detrás', () => {
 })
 
 describe('los scripts que el proxy inyecta se pueden descargar', () => {
-  it('el grabador y el montaje del panel responden 200 como JavaScript (con la raíz real del proyecto)', async () => {
+  it('el grabador responde 200 como JavaScript (con la raíz real del proyecto)', async () => {
     const backend = await startBackend()
     const port = await freePort()
     // Raíz real: design-bridge/ está dentro, así que /@fs/ está permitido, como en un proyecto de verdad
@@ -466,7 +467,7 @@ describe('los scripts que el proxy inyecta se pueden descargar', () => {
     try {
       const html = (await call(port, { path: '/', headers: HTML })).body
       const urls = [...html.matchAll(/<script type="module" src="([^"]+)"><\/script>/g)].map((m) => m[1])
-      expect(urls.map((u) => u.split('/').pop())).toEqual(['recorder.ts', 'auto.ts'])
+      expect(urls.map((u) => u.split('/').pop())).toEqual(['recorder.ts'])
       for (const u of urls) {
         const r = await call(port, { path: u, headers: { accept: '*/*' } })
         expect(r.status, u).toBe(200)

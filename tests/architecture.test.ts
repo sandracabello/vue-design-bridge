@@ -4,11 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import designBridge, { type DesignBridgeOptions } from '../design-bridge/server/plugin'
+import { findThemeFile } from '../design-bridge/server/project'
 
 /**
  * El plugin no puede dar por hecha la arquitectura de ficheros. Aquí se monta un proyecto con
- * arquitectura por features (carpetas profundas, alias `@/`, el CSS de tokens fuera de
- * `src/style.css`) y se comprueba que el plugin lo lee tal cual, sin configuración especial.
+ * arquitectura por features (carpetas profundas, el CSS del tema fuera de `src/style.css`) y se
+ * comprueba que el plugin lo lee tal cual, sin configuración especial.
  */
 
 const THEME = `@import "tailwindcss";
@@ -57,23 +58,11 @@ const FILES: Record<string, string> = {
 
 let root: string
 const file = (rel: string) => path.join(root, rel)
-const read = (rel: string) => fs.readFileSync(file(rel), 'utf8')
 
-function loc(rel: string, needle: string) {
-  const src = read(rel)
-  const idx = src.indexOf(needle)
-  const before = src.slice(0, idx)
-  return `${rel}:${before.split('\n').length}:${idx - before.lastIndexOf('\n')}`
-}
-
-/** Monta el plugin como lo haría Vite, con el alias `@` → src que tendría un proyecto así */
-function setup(opts: DesignBridgeOptions = {}, withAlias = true) {
+/** Monta el plugin como lo haría Vite */
+function setup(opts: DesignBridgeOptions = {}) {
   const plugin = designBridge({ include: ['src/'], ...opts }) as any
-  plugin.configResolved({
-    root,
-    command: 'serve',
-    resolve: { alias: withAlias ? [{ find: '@', replacement: path.join(root, 'src') }] : [] },
-  })
+  plugin.configResolved({ root, command: 'serve' })
   let middleware: (req: any, res: any) => void
   plugin.configureServer({ middlewares: { use: (p: string, fn: typeof middleware) => { if (p === '/__dsb') middleware = fn } } })
   return (method: string, url: string, body?: unknown) =>
@@ -134,92 +123,8 @@ describe('arquitectura por features', () => {
     expect(r.json.files.find((f: any) => f.name === 'CartView').kind).toBe('component')
   })
 
-  it('el CSS de tokens se encuentra solo, aunque no sea src/style.css', async () => {
-    const r = await setup()('GET', '/token-model')
-    expect(r.status).toBe(200)
-    expect(r.json.file).toBe('src/app/styles/theme.css')
-  })
-
-  it('un themeFile explícito manda sobre la detección', async () => {
-    fs.writeFileSync(file('src/otro.css'), THEME)
-    expect((await setup({ themeFile: 'src/otro.css' })('GET', '/token-model')).json.file).toBe('src/otro.css')
-  })
-
-  it('las carpetas donde crear un componente incluyen las profundas', async () => {
-    const r = await setup()('GET', '/folders')
-    expect(r.json.folders).toContain('src/features/cart/components/ui')
-  })
-
-  it('un componente nuevo se puede crear dentro de una feature', async () => {
-    const r = await setup()('POST', '/create-component', {
-      spec: { name: 'CartTotal', dir: 'src/features/cart/components', tag: 'div', slot: false, classes: ['p-2'], props: [] },
-      insertAt: null,
-    })
-    expect(r.json.ok).toBe(true)
-    expect(fs.existsSync(file('src/features/cart/components/CartTotal.vue'))).toBe(true)
-  })
-})
-
-describe('imports con alias (@/…): lo habitual en una arquitectura por features', () => {
-  const instanceLoc = () => loc('src/features/cart/views/CartView.vue', '<AppBadge')
-
-  it('lee las props del componente importado con `@/`', async () => {
-    const r = await setup()('GET', `/instance?loc=${encodeURIComponent(instanceLoc())}`)
-    expect(r.status).toBe(200)
-    expect(r.json.name).toBe('AppBadge')
-    expect(r.json.props.map((p: any) => p.name)).toEqual(['tone', 'label'])
-  })
-
-  it('cambiar una prop de esa instancia escribe en el padre', async () => {
-    const r = await setup()('POST', '/prop', { loc: instanceLoc(), name: 'tone', value: 'danger' })
-    expect(r.json.ok).toBe(true)
-    expect(read('src/features/cart/views/CartView.vue')).toContain('tone="danger"')
-  })
-
-  it('los imports relativos siguen funcionando', async () => {
-    const src = read('src/features/cart/views/CartView.vue').replace('<CartItem />', '<CartItem />')
-    expect(src).toContain("'../components/CartItem.vue'")
-    const r = await setup()('GET', `/instance?loc=${encodeURIComponent(loc('src/features/cart/views/CartView.vue', '<CartItem'))}`)
-    expect(r.status).toBe(200)
-    expect(r.json.name).toBe('CartItem')
-  })
-
-  it('sin alias configurado, un `@/` no se puede resolver y no se inventa nada', async () => {
-    const r = await setup({}, false)('GET', `/instance?loc=${encodeURIComponent(instanceLoc())}`)
-    expect(r.json.props ?? []).toEqual([])
-  })
-
-  it('un alias que apunta a otra carpeta (~components → src/shared/ui) también vale', async () => {
-    fs.writeFileSync(
-      file('src/features/cart/views/CartView.vue'),
-      CART_VIEW.replace('@/shared/ui/AppBadge.vue', '~ui/AppBadge.vue'),
-    )
-    const plugin = designBridge({ include: ['src/'] }) as any
-    plugin.configResolved({ root, command: 'serve', resolve: { alias: [{ find: '~ui', replacement: path.join(root, 'src/shared/ui') }] } })
-    let mw: any
-    plugin.configureServer({ middlewares: { use: (p: string, fn: any) => { if (p === '/__dsb') mw = fn } } })
-    const r: any = await new Promise((resolve) => {
-      const req: any = new EventEmitter()
-      Object.assign(req, { method: 'GET', url: `/instance?loc=${encodeURIComponent(instanceLoc())}`, headers: {} })
-      mw(req, { statusCode: 200, setHeader() {}, end: (s: string) => resolve(JSON.parse(s)) })
-      setImmediate(() => req.emit('end'))
-    })
-    expect(r.name).toBe('AppBadge')
-    expect(r.props.map((p: any) => p.name)).toEqual(['tone', 'label'])
-  })
-
-  it('un alias con expresión regular (como los de Vite) también vale', async () => {
-    const plugin = designBridge({ include: ['src/'] }) as any
-    plugin.configResolved({ root, command: 'serve', resolve: { alias: [{ find: /^@\//, replacement: path.join(root, 'src') + '/' }] } })
-    let mw: any
-    plugin.configureServer({ middlewares: { use: (p: string, fn: any) => { if (p === '/__dsb') mw = fn } } })
-    const r: any = await new Promise((resolve) => {
-      const req: any = new EventEmitter()
-      Object.assign(req, { method: 'GET', url: `/instance?loc=${encodeURIComponent(instanceLoc())}`, headers: {} })
-      mw(req, { statusCode: 200, setHeader() {}, end: (s: string) => resolve(JSON.parse(s)) })
-      setImmediate(() => req.emit('end'))
-    })
-    expect(r.name).toBe('AppBadge')
+  it('el CSS del tema se encuentra solo, aunque no sea src/style.css', () => {
+    expect(findThemeFile(root, ['src/'])).toBe('src/app/styles/theme.css')
   })
 })
 
@@ -238,19 +143,17 @@ describe('código fuera de `src/` (otra raíz de fuentes)', () => {
     expect(files.map((f: any) => f.file).sort()).toEqual(['resources/js/Components/Card.vue', 'resources/js/Pages/Shop/Index.vue'])
     expect(files.find((f: any) => f.name === 'Index').kind).toBe('view') // Pages/ también es de vistas
     // El CSS no está bajo `include`: se encuentra en el resto del proyecto
-    expect((await call('GET', '/token-model')).json.file).toBe('resources/css/app.css')
+    expect(findThemeFile(root, ['resources/js/'])).toBe('resources/css/app.css')
   })
 
-  it('el CSS de tokens no se busca en node_modules ni en carpetas pesadas', async () => {
+  it('el CSS del tema no se busca en node_modules ni en carpetas pesadas', () => {
     fs.rmSync(file('src/app/styles/theme.css'))
     fs.mkdirSync(file('node_modules/pkg'), { recursive: true })
     fs.mkdirSync(file('vendor/x'), { recursive: true })
     fs.writeFileSync(file('node_modules/pkg/theme.css'), THEME)
     fs.writeFileSync(file('vendor/x/theme.css'), THEME)
-    // Sin tokens reales en el proyecto, no debe «encontrar» los de una dependencia: es un error, no un fichero
-    const r = await setup()('GET', '/token-model')
-    expect(r.json.ok).toBe(false)
-    expect(r.json.file).toBeUndefined()
+    // Sin un tema real en el proyecto, no debe «encontrar» el de una dependencia
+    expect(findThemeFile(root, ['src/'])).toBeNull()
   })
 
   it('con el código en una carpeta que no existe, el listado sale vacío y no falla', async () => {

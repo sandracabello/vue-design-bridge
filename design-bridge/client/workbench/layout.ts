@@ -1,9 +1,10 @@
-/** Ancho del árbol de ficheros */
-export const SIDEBAR_WIDTH = 272
-/** Lo que ocupa el panel a la derecha cuando está abierto: sus 300 px más los márgenes */
-export const PANEL_RESERVE = 324
-/** Lo que ocupa el esquema del panel cuando está abierto: 280 px más los márgenes */
-export const OUTLINE_RESERVE = 292
+/** Ancho de la barra de iconos (primera zona) */
+export const RAIL_WIDTH = 56
+/** Ancho del panel con el árbol de ficheros (segunda zona) */
+export const SIDEBAR_WIDTH = 280
+/** Ancho del inspector flotante de la derecha (tercera zona) y su separación del borde */
+export const INSPECTOR_WIDTH = 344
+export const INSPECTOR_INSET = 12
 
 export type PresetId = 'mobile' | 'tablet' | 'desktop' | 'fluid'
 
@@ -35,9 +36,4 @@ export function fitFrame(avail: Size, preset: Preset): { width: number; height: 
   const width = preset.width ?? Math.max(avail.width, 1)
   const scale = avail.width > 0 ? Math.min(1, avail.width / width) : 1
   return { width, height: avail.height / scale, scale }
-}
-
-/** Espacio que el panel le quita al lienzo por cada lado según qué piezas tiene abiertas */
-export function reserved(open: boolean, outline: boolean): { left: number; right: number } {
-  return { left: open && outline ? OUTLINE_RESERVE : 0, right: open ? PANEL_RESERVE : 0 }
 }

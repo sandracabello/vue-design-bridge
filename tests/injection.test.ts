@@ -19,7 +19,7 @@ const file = (rel: string) => path.join(root, rel)
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsb-inj-'))
   fs.mkdirSync(file('src/components'), { recursive: true })
-  fs.copyFileSync('src/style.css', file('src/style.css'))
+  fs.copyFileSync('demo/src/style.css', file('src/style.css'))
   fs.writeFileSync(file('src/Host.vue'), '<template>\n  <main class="p-4">hola</main>\n</template>\n')
 })
 

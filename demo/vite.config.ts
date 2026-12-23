@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
-import designBridge from './design-bridge/server/plugin'
+import designBridge from '../design-bridge/server/plugin'
 
 export default defineConfig({
   plugins: [

@@ -162,6 +162,7 @@ Si algún día se copia código literal, **hay que conservar su aviso de licenci
 - **El panel de edición se quitó antes de lo previsto**, junto con su inyección en tu app, para dejar libre el lado derecho al inspector.
 - **Interfaz:** acento **verde** como Histoire y tipografía **Manrope + JetBrains Mono** (instaladas con `@fontsource`).
 - **La rejilla y la matriz usan un texto de slot fijo** («Texto de ejemplo»), porque el inspector no se muestra en rejilla.
+- **La demo vive en `demo/`** (2026-12-23), separada del plugin: `npm run dev` y `npm run build` arrancan `vite demo`, y `tests/e2e` la usa como proyecto de ejemplo. Lo que se publica en el paquete es solo `design-bridge/`.
 - **El clon de Histoire** está en la carpeta temporal de la sesión y se perderá. Si hace falta, clonar de nuevo fuera del proyecto (ver «¿Hace falta acceder al repo de Histoire?»).
 
 ## Preguntas abiertas

@@ -19,7 +19,9 @@ let vite: ViteDevServer
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.vue') ? [path.join(dir, e.name)] : []))
 
-const sources = walk('src').map((f) => ({ file: f.split(path.sep).join('/'), source: fs.readFileSync(f, 'utf8') }))
+/** El proyecto de ejemplo es su propio proyecto de Vite: sus ficheros se piden relativos a `demo/` */
+const DEMO = path.resolve('demo')
+const sources = walk(path.join(DEMO, 'src')).map((f) => ({ file: path.relative(DEMO, f).split(path.sep).join('/'), source: fs.readFileSync(f, 'utf8') }))
 const described = describeFiles(sources)
 
 /** Renderiza un fichero como lo haría el lienzo: con el setup del proyecto y valores de ejemplo */
@@ -32,7 +34,7 @@ async function renderFile(file: string, props = {}, slot = 'Contenido') {
 }
 
 beforeAll(async () => {
-  vite = await createServer({ configFile: 'vite.config.ts', server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' })
+  vite = await createServer({ root: DEMO, configFile: path.join(DEMO, 'vite.config.ts'), server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' })
 }, 60_000)
 
 afterAll(() => vite?.close())

@@ -21,8 +21,8 @@
     "README.md"
   ],
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "vite demo",
+    "build": "vite build demo",
     "build:plugin": "node scripts/build.mjs",
     "prepare": "npm run build:plugin",
     "test": "vitest run"

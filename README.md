@@ -4,13 +4,15 @@ Un catálogo de los componentes y las vistas de tu proyecto Vue, **sin escribir 
 
 Sirve para ver de un vistazo todas las pantallas y estados reales del proyecto, y para comprobar qué hay en el código que no está en el diseño. Es de solo lectura: **no escribe en tus `.vue`**.
 
-Para ver la demo de este repositorio:
+Este repositorio contiene el plugin (`design-bridge/`) y un **proyecto de ejemplo** (`demo/`, una tienda pequeña con Vue, Pinia y Tailwind) para probarlo:
 
 ```bash
 npm install
-npm run dev      # y abre http://localhost:5173/__design-bridge
-npm test         # lógica, API y render de punta a punta del proyecto de ejemplo
+npm run dev      # arranca la demo y abre http://localhost:5173/__design-bridge
+npm test         # lógica, API y render de punta a punta con la demo
 ```
+
+La demo es solo para desarrollar y probar el plugin: **no se publica** en el paquete.
 
 Para usarlo en **tu** proyecto, ver [Instalarlo](#instalarlo-en-tu-proyecto).
 
@@ -209,7 +211,9 @@ El plugin no impone ninguna estructura. Lo único que mira son las carpetas de `
 ## Cómo funciona
 
 ```
-design-bridge/
+demo/                 Proyecto de ejemplo (tienda) para probar el plugin; no se publica
+tests/                Pruebas del plugin y de la demo
+design-bridge/        El plugin, que es lo que se publica
   server/plugin.ts    Plugin de Vite (solo en desarrollo) y la API /__dsb
   server/sfc.ts       Anota cada etiqueta con data-dsb="archivo:línea:columna"
   server/props.ts     Lee las variantes de defineProps<{ intent?: 'a' | 'b' }>()

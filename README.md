@@ -79,7 +79,28 @@ Arranca `npm run dev` y abre `http://localhost:5173/__design-bridge`. No hay que
 
 ### Actualizarlo
 
-Con GitHub, `npm update vue-design-bridge` lleva el paquete al último commit de `main`; en tu proyecto solo cambia el commit fijado en `package-lock.json`. Con un tarball, genera uno nuevo con `npm pack` y reinstálalo. Con npm, también `npm update vue-design-bridge`. Después **reinicia el servidor de desarrollo** (`npm run dev`) para que cargue el plugin nuevo.
+Desde la carpeta de **tu proyecto**:
+
+```bash
+npm update vue-design-bridge
+```
+
+Sirve para la instalación **desde GitHub** (paso 1) y **desde npm** (paso 3). Con GitHub lleva el paquete al último commit de `main`: en tu proyecto solo cambia el commit fijado en `package-lock.json`. Para comprobar a qué commit está fijado:
+
+```bash
+npm ls vue-design-bridge
+```
+
+Con un **tarball** (paso 2) no hay `update`: genera uno nuevo y reinstálalo.
+
+```bash
+cd /ruta/a/vue-design-bridge && npm pack
+cd /ruta/a/tu-proyecto && npm install -D /ruta/a/vue-design-bridge/vue-design-bridge-0.1.0.tgz
+```
+
+Con la instalación **desde una carpeta** (enlace simbólico) no hace falta actualizar: recompila el plugin en el repositorio con `npm run build:plugin`.
+
+Después de actualizar, **reinicia el servidor de desarrollo** (para el que esté corriendo y vuelve a ejecutar `npm run dev`): sigue cargado con el plugin anterior hasta entonces.
 
 ## El workbench
 

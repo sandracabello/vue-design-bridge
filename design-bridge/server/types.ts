@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { babelParse, parse } from 'vue/compiler-sfc'
 import { applyAlias, type Alias } from './imports'
+import { COMPONENT_PLACEHOLDER } from '../shared/placeholder'
 
 /**
  * Lee los tipos de TypeScript de las props de un componente, también cuando están en otro fichero
@@ -215,7 +216,7 @@ function fromSignatures(signatures: any[], mod: ModuleInfo, params: Set<string>)
 export interface Classified {
   kind: 'enum' | 'boolean' | 'string' | 'number' | 'object' | 'array' | 'component' | 'unknown'
   options?: string[]
-  /** Valor de ejemplo, para los objetos y los arrays */
+  /** Valor de ejemplo, para los objetos, los arrays y los componentes (estos, una marca) */
   sample?: unknown
   /** El tipo escrito de forma corta, para enseñarlo: `ExerciseItemModel`, `CalendarCellModel[][]` */
   typeLabel?: string
@@ -264,7 +265,7 @@ export function classify(t: any, mod: ModuleInfo, r: TypeResolver | undefined, p
     case 'TSTypeReference': {
       const name = refName(base)
       if (!name || params.has(name)) return { kind: 'unknown' }
-      if (COMPONENT_TYPES.has(name)) return { kind: 'component', typeLabel: name }
+      if (COMPONENT_TYPES.has(name)) return { kind: 'component', sample: { ...COMPONENT_PLACEHOLDER }, typeLabel: name }
       if (name === 'Array' || name === 'ReadonlyArray') return { kind: 'array', sample: mockType(base, mod, r, params), typeLabel: typeLabel(base) }
       if (TRANSPARENT.has(name) && typeArgs(base)[0]) return classify(typeArgs(base)[0], mod, r, params, hops + 1)
       if (name === 'Record' || name === 'Pick' || name === 'Omit') return { kind: 'object', sample: mockType(base, mod, r, params), typeLabel: typeLabel(base) }
@@ -367,7 +368,8 @@ function mockObject(members: Member[], r: TypeResolver | undefined, depth: numbe
 
 function mockReference(t: any, mod: ModuleInfo, r: TypeResolver | undefined, params: Set<string>, field: string, depth: number, trail: string[]): unknown {
   const name = refName(t)
-  if (!name || params.has(name) || NOT_DATA.has(name) || COMPONENT_TYPES.has(name)) return null
+  if (!name || params.has(name) || NOT_DATA.has(name)) return null
+  if (COMPONENT_TYPES.has(name)) return { ...COMPONENT_PLACEHOLDER } // un icono dentro de un modelo: también se sustituye
   const args = typeArgs(t)
 
   if (name === 'Date') return '2026-01-15T10:00:00.000Z'

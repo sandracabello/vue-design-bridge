@@ -50,7 +50,7 @@ export function sampleProps(defs: PropDef[]): PropValues {
     else if (d.kind === 'string') out[d.name] = sampleText(d.name)
     else if (d.kind === 'number') out[d.name] = SAMPLE_NUMBER
     // Un modelo o una lista: el ejemplo sale del tipo. Se copia para que ninguna variante comparta el objeto con otra.
-    else if ((d.kind === 'object' || d.kind === 'array') && d.sample !== undefined) out[d.name] = JSON.parse(JSON.stringify(d.sample)) as PropValue
+    else if ((d.kind === 'object' || d.kind === 'array' || d.kind === 'component') && d.sample !== undefined) out[d.name] = JSON.parse(JSON.stringify(d.sample)) as PropValue
   }
   return out
 }

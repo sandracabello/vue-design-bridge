@@ -136,7 +136,7 @@ En **Individual**, el inspector deja ajustar cada prop (selector, casilla o camp
 
 Un **estado** es una combinación de props con nombre («Botón deshabilitado»). Se guarda en `.design-bridge/states.json`, para poder versionarlo en git, y sale en la rejilla junto a las variantes automáticas.
 
-**Componentes que reciben modelos.** Si una prop es un objeto o una lista (`item: ExerciseItemModel`, `weeks: CalendarCellModel[][]`), el catálogo lee el tipo, aunque esté en otro fichero, y construye un dato de ejemplo: la primera opción de cada unión de literales, un texto, un `10` o un `false` según el campo, y una lista de un elemento. Así el componente se puede renderizar sin que escribas datos de prueba. Lo mismo sirve para `type Variant = 'a' | 'b'` y `interface Props`, y `number | null` se trata como `number`.
+**Componentes que reciben modelos.** Si una prop es un objeto o una lista (`item: ExerciseItemModel`, `weeks: CalendarCellModel[][]`), el catálogo lee el tipo, aunque esté en otro fichero, y construye un dato de ejemplo: la primera opción de cada unión de literales, un texto, un `10` o un `false` según el campo, y una lista de un elemento. Así el componente se puede renderizar sin que escribas datos de prueba. Lo mismo sirve para `type Variant = 'a' | 'b'` y `interface Props`, y `number | null` se trata como `number`. También se leen las props de `defineModel` (`modelValue`, o la que nombres).
 
 Qué valores se usan la primera vez: solo para las props **obligatorias** (la primera opción de una variante, `false` en un booleano, un texto de ejemplo). Las opcionales se dejan sin valor, así el componente enseña su propio valor por defecto. En Rejilla y Matriz el contenido del slot es fijo («Texto de ejemplo»).
 
@@ -262,7 +262,7 @@ El plugin no depende del backend: solo del frontend (Vue 3, Vite y Tailwind v4).
 
 - **Props sin tipar.** Un componente sin `defineProps<{…}>()` solo se puede ver con su contenido.
 - **Objetos y listas.** Los datos de ejemplo salen de los tipos, pero **todavía no se pueden editar** desde el inspector, solo verlos. Se leen los `interface` y `type` del propio fichero y de otros ficheros del proyecto (con rutas relativas y con los alias de tu Vite). No se leen los tipos que vienen de un paquete de `node_modules`, ni los condicionales o mapeados, y los genéricos quedan con sus parámetros en `null`. Una función como prop se envía como `null`.
-- **Componentes como prop** (un `icon: Component`): se reconocen, pero no se rellenan; si el componente los exige, puede salir un aviso o un hueco.
+- **Componentes como prop** (un `icon: Component`, o un icono dentro de un modelo): el lienzo pone un icono de ejemplo (un cuadrado con una raya) que crece con el texto y acepta `size` y `class`. No es tu icono real.
 - **Matrices grandes.** Un cruce de dos ejes de 64 valores serían 4.096 iframes. Cargan de forma perezosa, pero puede ir lento.
 - **Datos de una API.** Un componente que los necesite requiere que el `setup` los simule, o grabarlos en el modo en vivo. El workbench no los inventa.
 - **Los iframes no siguen el tema oscuro del workbench.** Son tu app. El fondo, el ancho y un tema claro u oscuro para el lienzo están pendientes.

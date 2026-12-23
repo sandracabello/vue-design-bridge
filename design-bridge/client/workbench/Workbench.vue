@@ -718,7 +718,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="p.kind === 'component'" class="wb-field">
               <span>{{ p.name }} <em class="wb-field__type">{{ p.typeLabel }}</em></span>
-              <small class="wb-field__hint">Es un componente: de momento no se puede rellenar desde aquí.</small>
+              <small class="wb-field__hint">{{ p.name in values ? 'Es un componente: se usa un icono de ejemplo.' : 'Opcional: lo decide el componente.' }}</small>
             </div>
             <label v-else class="wb-field">
               <span>{{ p.name }}</span>

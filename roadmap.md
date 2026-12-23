@@ -109,7 +109,7 @@ Si algún día se copia código literal, **hay que conservar su aviso de licenci
 
 ### Fase 3: controles al estilo Histoire
 - [x] Mantener los controles de variante, booleano y texto (ahora en el inspector flotante).
-- [ ] **Editar** objetos y arrays con un campo JSON. La **etapa 1** ya está hecha (2026-12-23): los datos de ejemplo se generan solos a partir de los tipos de las props (`server/types.ts`), también de ficheros importados y con alias, y se ven en el inspector, pero todavía no se editan ni se guardan en un estado. Etapa 3 pendiente: un marcador para las props `Component` (iconos).
+- [ ] **Editar** objetos y arrays con un campo JSON. La **etapa 1** ya está hecha (2026-12-23): los datos de ejemplo se generan solos a partir de los tipos de las props (`server/types.ts`), también de ficheros importados y con alias, y se ven en el inspector, pero todavía no se editan ni se guardan en un estado. **Etapa 3 hecha** (2026-12-23): las props `Component` (iconos) reciben una marca que el lienzo sustituye por un icono de ejemplo (`client/placeholder.ts`), y se leen también las props de `defineModel`. En tokito-trainer: 33 de 33 componentes se montan sin errores ni avisos de Vue. Queda la etapa 4: editar los datos.
 - [ ] Fondo y tema claro u oscuro **del lienzo**. Los anchos ya están. Los iframes siguen siempre en blanco: son la app del proyecto.
 - [x] Tema claro y oscuro de toda la interfaz del workbench, con tokens propios, acento verde y Manrope con JetBrains Mono.
 

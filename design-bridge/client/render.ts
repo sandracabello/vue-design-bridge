@@ -1,5 +1,6 @@
 import { createApp, h, reactive } from 'vue'
 import { installReplay, type HttpWindow } from './http'
+import { revive } from './placeholder'
 
 /**
  * Runtime de la página de render (`/__design-bridge/render`), la que carga el iframe del lienzo.
@@ -65,7 +66,7 @@ async function run() {
   if (!mod.default) return banner(`${url} no exporta un componente.`)
 
   const app = createApp({
-    render: () => h(mod.default, { ...state.props }, state.slot ? { default: () => state.slot } : undefined),
+    render: () => h(mod.default, revive({ ...state.props }), state.slot ? { default: () => state.slot } : undefined),
   })
   app.config.errorHandler = (err) => {
     console.error(err)

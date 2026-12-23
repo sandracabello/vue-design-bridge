@@ -71,8 +71,12 @@ describe('props con objetos y listas (los ejemplos salen del tipo)', () => {
     expect((item.sample as any).sets).toHaveLength(1)
   })
 
-  it('un componente (icono) no se inventa: queda sin valor', () => {
-    expect(sampleProps([def({ name: 'icon', kind: 'component' })])).toEqual({})
+  it('una prop obligatoria que es un componente recibe la marca, que el lienzo sustituye por un icono', () => {
+    expect(sampleProps([def({ name: 'icon', kind: 'component', sample: { __dsb: 'component' } })])).toEqual({ icon: { __dsb: 'component' } })
+  })
+
+  it('un componente opcional se deja sin valor: lo decide el componente', () => {
+    expect(sampleProps([def({ name: 'icon', kind: 'component', optional: true, sample: { __dsb: 'component' } })])).toEqual({})
   })
 
   it('un estado solo guarda lo simple', () => {

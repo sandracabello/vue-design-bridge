@@ -217,13 +217,55 @@ describe('el dato de ejemplo', () => {
 
   it('los componentes (iconos) se reconocen aparte: no hay un dato que valga', () => {
     const p = props(`import type { Component } from 'vue'\ndefineProps<{ icon: Component }>()`)
-    expect(byName(p, 'icon')).toMatchObject({ kind: 'component' })
-    expect(byName(p, 'icon').sample).toBeUndefined()
+    expect(byName(p, 'icon')).toMatchObject({ kind: 'component', typeLabel: 'Component' })
+    expect(byName(p, 'icon').sample).toEqual({ __dsb: 'component' }) // una marca: el lienzo pone el icono de verdad
+  })
+
+  it('un componente dentro de un modelo también lleva la marca', () => {
+    write('src/t.ts', `import type { Component } from 'vue'\nexport interface Tile { title: string; icon: Component }`)
+    const p = props(`import type { Tile } from '@/t'\ndefineProps<{ tile: Tile }>()`)
+    expect(byName(p, 'tile').sample).toEqual({ title: 'Título de ejemplo', icon: { __dsb: 'component' } })
   })
 
   it('una prop opcional de tipo objeto también lleva su ejemplo, pero queda opcional', () => {
     write('src/t.ts', `export interface O { a: string }`)
     expect(byName(props(`import type { O } from '@/t'\ndefineProps<{ o?: O }>()`), 'o')).toMatchObject({ kind: 'object', optional: true, sample: { a: 'Texto de ejemplo' } })
+  })
+})
+
+describe('defineModel (la prop del v-model)', () => {
+  it('`defineModel<string>({ required: true })` es la prop `modelValue`', () => {
+    const p = props(`const model = defineModel<string>({ required: true })`)
+    expect(p).toMatchObject([{ name: 'modelValue', kind: 'string', optional: false }])
+  })
+
+  it('con nombre: `defineModel<string>(\'query\', { required: true })`', () => {
+    const p = props(`const query = defineModel<string>('query', { required: true })`)
+    expect(p).toMatchObject([{ name: 'query', kind: 'string', optional: false }])
+  })
+
+  it('sin `required` es opcional, y recoge su valor por defecto', () => {
+    const p = props(`defineModel<boolean>('open', { default: true })`)
+    expect(p).toMatchObject([{ name: 'open', kind: 'boolean', optional: true, default: true }])
+  })
+
+  it('se suma a lo que declara defineProps', () => {
+    const p = props(`defineProps<{ label: string }>()\nconst v = defineModel<number | null>({ required: true })`)
+    expect(p.map((x) => [x.name, x.kind, x.optional])).toEqual([['label', 'string', false], ['modelValue', 'number', false]])
+  })
+
+  it('un modelo con un tipo en una unión de literales es una variante', () => {
+    const p = props(`type Tab = 'a' | 'b'\nconst tab = defineModel<Tab>('tab')`)
+    expect(p[0]).toMatchObject({ name: 'tab', kind: 'enum', options: ['a', 'b'] })
+  })
+
+  it('sin tipo no se inventa nada: queda como desconocido', () => {
+    expect(props(`defineModel()`)[0]).toMatchObject({ name: 'modelValue', kind: 'unknown' })
+  })
+
+  it('si defineProps ya declara esa prop, no se duplica', () => {
+    const p = props(`defineProps<{ modelValue: string }>()\ndefineModel<string>()`)
+    expect(p.map((x) => x.name)).toEqual(['modelValue'])
   })
 })
 
